@@ -9,7 +9,7 @@ from .routes import (
     data_quality, bridge
 )
 
-app = FastAPI(title='DBLP Explorer API', version='3.0')
+app = FastAPI(title='DBLP Explorer API', version='0.1.0')
 
 
 @app.on_event('shutdown')
