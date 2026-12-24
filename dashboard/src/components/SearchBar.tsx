@@ -1,211 +1,102 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { api, type Author, type SearchResults } from '../api'
-import { full } from './MetricCard'
+import { count, paperTitle } from '../lib/format'
+import { navigate } from '../lib/navigate'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { Name } from './Page'
+import { TypeMark } from './Lists'
 
-export function SearchBar({
-  onAuthor,
-  label = 'Search researchers, venues, and papers...',
-  authorOnly = false
-}: {
-  onAuthor?: (author: Author) => void
-  label?: string
-  authorOnly?: boolean
-}) {
-  const [q, setQ] = useState('')
-  const [data, setData] = useState<SearchResults>()
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+type Hit = { key: string; group: string; label: string; detail: string; href?: string; author?: Author; type?: string | null }
+
+const hitsFrom = (data: SearchResults): Hit[] => [
+  ...data.authors.map(a => ({ key: `a${a.author_id}`, group: 'Researchers', label: a.name, detail: count(a.papers, 'paper'), href: `/authors/${a.author_id}`, author: a })),
+  ...data.venues.map(v => ({ key: `v${v.venue_id}`, group: 'Venues', label: v.name, detail: count(v.papers, 'paper'), href: `/venues/${v.venue_id}` })),
+  ...(data.papers ?? []).map(p => ({ key: `p${p.publication_id}`, group: 'Papers', label: paperTitle(p.title), detail: [p.venue_name, p.year].filter(Boolean).join(', '), href: `/papers/${p.publication_id}`, type: p.type ?? '' })),
+]
+
+/** Search with suggestions. With onAuthor it only finds researchers and returns the chosen one. */
+export function SearchBar({ onAuthor, label, large = false, shortcut = false }: { onAuthor?: (author: Author) => void; label: string; large?: boolean; shortcut?: boolean }) {
+  const [text, setText] = useState('')
   const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<'all' | 'authors' | 'venues' | 'papers'>('all')
-  const root = useRef<HTMLDivElement>(null)
+  const [active, setActive] = useState(-1)
+  const [state, setState] = useState<{ query: string; hits?: Hit[]; error?: boolean }>({ query: '' })
+  const query = useDebouncedValue(text.trim())
+  const input = useRef<HTMLInputElement>(null)
+  const id = useId()
 
   useEffect(() => {
-    setData(undefined)
-    setError('')
-    setBusy(false)
-    if (q.trim().length < (authorOnly ? 1 : 2)) return
-
+    if (query.length < 2) return
     const controller = new AbortController()
-    setBusy(true)
+    const request: Promise<SearchResults> = onAuthor
+      ? api.authorSuggestions(query, 8, controller.signal).then(authors => ({ authors, venues: [], papers_available: false }))
+      : api.search(query, controller.signal)
+    request
+      .then(data => { if (!controller.signal.aborted) { setState({ query, hits: hitsFrom(data) }); setActive(-1) } })
+      .catch(() => { if (!controller.signal.aborted) setState({ query, error: true }) })
+    return () => controller.abort()
+    // The caller passes a new onAuthor on every render, but whether it is set never changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query])
 
-    const timer = setTimeout(() => {
-      const request = authorOnly
-        ? api.authorSuggestions(q.trim(), 8, controller.signal).then(authors => ({ authors, venues: [], papers_available: false }))
-        : api.search(q.trim(), controller.signal)
-      request
-        .then(d => {
-          if (!controller.signal.aborted) {
-            setData(d)
-            setBusy(false)
-          }
-        })
-        .catch((e: Error) => {
-          if (!controller.signal.aborted) {
-            setError(e.message)
-            setBusy(false)
-          }
-        })
-    }, 250)
+  const ready = state.query === text.trim()
+  const hits = ready ? state.hits ?? [] : []
+  const shown = open && text.trim().length >= 2
 
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [q, authorOnly])
-
-  const showAuthors = (tab === 'all' || tab === 'authors') && (!onAuthor || tab === 'authors' || tab === 'all')
-  const showVenues = !onAuthor && (tab === 'all' || tab === 'venues')
-  const showPapers = !onAuthor && (tab === 'all' || tab === 'papers')
+  const choose = (hit: Hit) => {
+    setOpen(false)
+    if (onAuthor && hit.author) { setText(''); onAuthor(hit.author) }
+  }
+  const link = (i: number) => document.getElementById(`${id}-${i}`)
 
   return (
-    <div
-      className="unified-search"
-      ref={root}
-      onBlur={e => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false)
-      }}
-      onKeyDown={e => {
-        if (e.key === 'Escape') setOpen(false)
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-          const items = Array.from(root.current?.querySelectorAll<HTMLElement>('.search-popover a, .search-popover button') ?? [])
-          if (items.length) {
+    <div className="search" data-large={large} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}>
+      <input
+        ref={input}
+        type="search"
+        role="combobox"
+        aria-label={label}
+        aria-expanded={shown}
+        aria-controls={`${id}-list`}
+        aria-autocomplete="list"
+        aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
+        autoComplete="off"
+        maxLength={120}
+        placeholder={label}
+        value={text}
+        onFocus={() => setOpen(true)}
+        onChange={e => { setText(e.target.value); setOpen(true); setActive(-1) }}
+        onKeyDown={e => {
+          if (e.key === 'Escape') setOpen(false)
+          if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && hits.length) {
             e.preventDefault()
-            const current = items.indexOf(document.activeElement as HTMLElement)
-            items[(current + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
-          }
-        }
-      }}
-    >
-      <label>
-        <span className="sr-only">{label}</span>
-        <span aria-hidden="true" className="search-symbol">⌕</span>
-        <input
-          type="search"
-          value={q}
-          maxLength={120}
-          placeholder={label}
-          onFocus={() => setOpen(true)}
-          onChange={e => {
-            setQ(e.target.value)
             setOpen(true)
-          }}
-          aria-expanded={open && q.trim().length >= 2}
-          aria-controls={onAuthor ? 'researcher-results' : 'global-results'}
-          aria-busy={busy}
-        />
-      </label>
-
-      {open && q.trim().length >= 2 && (
-        <div
-          className="search-popover"
-          id={onAuthor ? 'researcher-results' : 'global-results'}
-          role="region"
-          aria-label="Search results"
-          aria-live="polite"
-          onMouseDown={e => e.preventDefault()}
-        >
-          {busy && <p className="search-status" role="status">Searching research records...</p>}
-          {error && <p className="search-error" role="alert">{error}</p>}
-
-          {!onAuthor && (
-            <div className="search-category-tabs" role="group" aria-label="Search categories">
-              <button className={tab === 'all' ? 'active' : ''} onClick={() => setTab('all')}>All</button>
-              <button className={tab === 'authors' ? 'active' : ''} onClick={() => setTab('authors')}>Researchers ({data?.authors.length ?? 0})</button>
-              <button className={tab === 'venues' ? 'active' : ''} onClick={() => setTab('venues')}>Venues ({data?.venues.length ?? 0})</button>
-              <button className={tab === 'papers' ? 'active' : ''} onClick={() => setTab('papers')}>Papers ({data?.papers?.length ?? 0})</button>
-            </div>
-          )}
-
-          <div className="search-scroll-area">
-            {data && showAuthors && (
-              <div className="search-group" role="group" aria-label="Researchers">
-                <h3>Researchers</h3>
-                {data.authors.length ? (
-                  data.authors.map(a =>
-                    onAuthor ? (
-                      <button
-                        className="search-result"
-                        key={a.author_id}
-                        onClick={() => {
-                          onAuthor(a)
-                          setOpen(false)
-                          setQ(a.name)
-                        }}
-                      >
-                        <span>{a.name}</span>
-                        <small>{full(a.papers)} papers</small>
-                      </button>
-                    ) : (
-                      <a
-                        className="search-result"
-                        key={a.author_id}
-                        href={`/authors/${a.author_id}`}
-                        onClick={() => {
-                          setOpen(false)
-                          setQ('')
-                        }}
-                      >
-                        <span>{a.name}</span>
-                        <small>{full(a.papers)} papers</small>
-                      </a>
-                    )
-                  )
-                ) : (
-                  <p className="search-empty">No matching researchers.</p>
-                )}
+            const next = active < 0 && e.key === 'ArrowUp' ? hits.length - 1 : (active + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length
+            setActive(next)
+            link(next)?.scrollIntoView({ block: 'nearest' })
+          }
+          if (e.key === 'Enter' && shown) {
+            e.preventDefault()
+            if (active >= 0 || (hits.length && (hits.length === 1 || onAuthor))) link(Math.max(active, 0))?.click()
+            else if (!onAuthor) navigate(`/papers?q=${encodeURIComponent(text.trim())}`)
+          }
+        }}
+      />
+      {shortcut && <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>}
+      {shown && (
+        <div className="search-results" id={`${id}-list`} role="listbox" aria-label={label} onMouseDown={e => e.preventDefault()}>
+          {!ready && <p className="note" role="status">Searching</p>}
+          {ready && state.error && <p className="note" role="alert">Search did not work. Check that the backend is running, then type again.</p>}
+          {ready && state.hits && !hits.length && <p className="note">Nothing found. Try fewer words or another spelling.</p>}
+          {hits.map((hit, i) => {
+            const body = <><span>{hit.type !== undefined && <TypeMark type={hit.type} />}<span className={hit.type !== undefined ? 'paper' : undefined}><Name>{hit.label}</Name></span></span><small>{hit.detail}</small></>
+            const props = { id: `${id}-${i}`, role: 'option', 'aria-selected': i === active, tabIndex: -1, onClick: () => choose(hit) }
+            return (
+              <div key={hit.key} role="presentation">
+                {hits[i - 1]?.group !== hit.group && <p className="search-group">{hit.group}</p>}
+                {onAuthor ? <button type="button" {...props}>{body}</button> : <a href={hit.href} {...props}>{body}</a>}
               </div>
-            )}
-
-            {data && showVenues && (
-              <div className="search-group" role="group" aria-label="Venues">
-                <h3>Venues</h3>
-                {data.venues.length ? (
-                  data.venues.map(v => (
-                    <a
-                      className="search-result"
-                      key={v.venue_id}
-                      href={`/venues/${v.venue_id}`}
-                      onClick={() => {
-                        setOpen(false)
-                        setQ('')
-                      }}
-                    >
-                      <span>{v.name}</span>
-                      <small>{full(v.papers)} papers</small>
-                    </a>
-                  ))
-                ) : (
-                  <p className="search-empty">No matching venues.</p>
-                )}
-              </div>
-            )}
-
-            {data && showPapers && (
-              <div className="search-group" role="group" aria-label="Publications">
-                <h3>Publications</h3>
-                {data.papers && data.papers.length ? (
-                  data.papers.map(p => (
-                    <a
-                      className="search-result search-result-paper"
-                      key={p.publication_id}
-                      href={`/papers/${p.publication_id}`}
-                      onClick={() => {
-                        setOpen(false)
-                        setQ('')
-                      }}
-                    >
-                      <span className="paper-title">{p.title}</span>
-                      <small className="paper-meta">
-                        {p.year ?? 'N/A'} · {p.venue_name ?? 'Indexed publication'}
-                      </small>
-                    </a>
-                  ))
-                ) : (
-                  <p className="search-empty">No matching publications.</p>
-                )}
-              </div>
-            )}
-          </div>
+            )
+          })}
         </div>
       )}
     </div>

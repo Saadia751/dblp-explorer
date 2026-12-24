@@ -1,250 +1,128 @@
-import { api } from '../api'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useResource } from '../hooks/useResource'
-import { ChartCard, PageHeader, ResourceState } from '../components/ChartCard'
-import { MetricCard, full } from '../components/MetricCard'
-import { TimelineChart, VenueChart, AuthorProductivityChart, CollaboratorStrengthChart } from '../components/Charts'
-import { DataTable } from '../components/DataTable'
+import { api, type AuthorProfile as Profile, type CareerIntelligence } from '../api'
+import { BoardButton, PrintButton } from '../components/Actions'
+import { RankList, RecordList } from '../components/Lists'
 import { NetworkGraph } from '../components/NetworkGraph'
-import { ExportToolbar } from '../components/ExportToolbar'
-import { BoardButton } from '../components/BoardButton'
+import { Columns, Loading, Name, PageHeader, Section } from '../components/Page'
+import { usePartialNote, YearChart } from '../components/YearChart'
+import { useResource } from '../hooks/useResource'
+import { count, full, percent, years } from '../lib/format'
+import { navigate } from '../lib/navigate'
+
+const SHOWN = 10
 
 export default function AuthorProfile({ id }: { id: string }) {
   const state = useResource(`author:${id}`, s => api.author(id, s))
-  const similarState = useResource(`author:similar:${id}`, s => api.authorSimilar(id, 4, s))
-  const papersState = useResource(`author:papers:${id}`, s => api.publicationsSearch({ author_id: Number(id), sort_by: 'year', sort_order: 'desc', limit: 25 }, s))
+  if (!state.data) return <Loading {...state} lines={10} />
+  return <Author id={id} a={state.data} />
+}
 
-  if (!state.data) return <ResourceState {...state} />
-  const a = state.data
-  const career = a.career_intelligence
+function Author({ id, a }: { id: string; a: Profile }) {
+  const similar = useResource(`author:similar:${id}`, s => api.authorSimilar(id, 4, s))
+  const partial = usePartialNote(a.yearly_activity)
+  const papersLink = `/papers?author=${encodeURIComponent(a.name)}&author_id=${a.id}`
+  const breakdown = new Map(a.productivity_breakdown.map(p => [p.year, p]))
+  const perYear = a.yearly_activity.map(y => {
+    const b = breakdown.get(y.year)
+    return { year: y.year, papers: y.count, change: y.growth_rate, together: b?.collaborative_papers ?? 0, alone: b?.solo_papers ?? 0, coauthors: b?.avg_coauthors ?? null }
+  })
 
   return (
     <>
-      <a className="breadcrumb" href="/authors">← Researchers</a>
-      <PageHeader
-        title={a.name}
-        description="Publications, topics, venues, and coauthors from DBLP records. People who share a name can appear as one researcher."
-      >
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          <BoardButton item={{ key: `researcher:${a.id}`, type: 'researcher', id: a.id, title: a.name, subtitle: 'Researcher', href: `/authors/${a.id}` }} />
-          <ExportToolbar title={`researcher-${a.name}`} showPrint={true} />
-          <a className="button-link" href={`/network?author=${id}`}>Explore full network →</a>
-        </div>
+      <PageHeader title={a.name} note={`${count(a.total_publications, 'paper')} with ${count(a.collaborator_count, 'coauthor')}, ${years(a.first_publication_year, a.last_publication_year)}`}>
+        <BoardButton item={{ key: `researcher:${a.id}`, type: 'researcher', id: a.id, title: a.name, subtitle: count(a.total_publications, 'paper'), href: `/authors/${a.id}` }} />
+        <a className="button" href={`/network?author=${id}`}>Open network</a>
+        <PrintButton />
       </PageHeader>
-
-      {/* Primary Research Topics */}
-      {a.primary_topics && a.primary_topics.length > 0 && (
-        <div className="author-topic-chips" aria-label="Research Domains">
-          <span className="topic-chips-label">Research Focus:</span><span className="topic-chips-list">
-          {a.primary_topics.map(t => (
-            <a key={t.topic_id} className="author-topic-badge" href={`/topics/${t.topic_id}`}>
-              {t.topic_name} <small>({t.publication_count} papers)</small>
-            </a>
-          ))}</span>
+      <Columns>
+        <div>
+          <Section id="publications" title="Papers each year" note={partial}>
+            <YearChart caption={`Papers by ${a.name} per year`} height={240} data={perYear} onYear={y => navigate(`${papersLink}&start_year=${y}&end_year=${y}`)} modes={[
+              { id: 'papers', label: 'Papers', series: [{ key: 'papers', label: 'Papers' }] },
+              { id: 'alone', label: 'Alone or together', series: [{ key: 'together', label: 'With coauthors' }, { key: 'alone', label: 'Alone' }] },
+              { id: 'coauthors', label: 'Coauthors per paper', kind: 'lines', series: [{ key: 'coauthors', label: 'Coauthors per paper' }], format: n => n.toFixed(1) },
+              { id: 'change', label: 'Change', series: [{ key: 'change', label: 'Change from the year before' }], format: percent, axis: n => `${n}%` },
+            ]} />
+          </Section>
+          <NewestPapers id={id} name={a.name} link={papersLink} />
         </div>
-      )}
-
-      {/* Metric Strip */}
-      <div className="metric-strip author-profile-metrics">
-        <MetricCard label="Publications" value={full(a.total_publications)} detail={`${a.total_collaborative_papers} collaborative · ${a.total_solo_papers} solo`} />
-        <MetricCard label="Collaborators" value={full(a.collaborator_count)} detail={`${full(a.collaboration_strength)} shared ties`} />
-        <MetricCard label="Career span" value={`${a.career_duration} yrs`} detail={`${a.first_publication_year ?? 'N/A'} to ${a.last_publication_year ?? 'N/A'}`} />
-      </div>
-
-      <nav className="author-section-jumps" aria-label="Profile sections">
-        {[
-          ...(career ? [['career', 'Career']] : []),
-          ...(similarState.data?.length ? [['similar', 'Similar researchers']] : []),
-          ['publications', 'Publications'],
-          ['papers', 'Papers'],
-          ['venues', 'Venues'],
-          ['collaborators', 'Collaborators'],
-          ['collaboration-graph', 'Collaboration graph']
-        ].map(([href, label]) => <a key={href} href={`#${href}`}>{label}</a>)}
-      </nav>
-
-      <ChartCard id="papers"
-        title="Published papers"
-        description={`Recent papers by ${a.name}, ordered from newest to oldest.`}
-        action={<a className="text-link" href={`/papers?author=${encodeURIComponent(a.name)}&author_id=${a.id}`}>Search all papers →</a>}
-      >
-        {!papersState.data ? <ResourceState {...papersState} /> : papersState.data.items.length === 0 ? (
-          <p className="empty-state">No papers are available for this researcher.</p>
-        ) : (
-          <DataTable rows={papersState.data.items} rowKey={r => r.publication_id} caption={`${a.name} publications`} columns={[
-            { key: 'title', label: 'Paper', render: r => <a className="text-link" href={`/papers/${r.publication_id}`}>{r.title}</a>, value: r => r.title },
-            { key: 'year', label: 'Year', render: r => r.year ?? '—', numeric: true },
-            { key: 'venue', label: 'Venue', render: r => r.venue_id ? <a className="text-link" href={`/venues/${r.venue_id}`}>{r.venue_name ?? 'Unknown venue'}</a> : 'Unknown venue' }
-          ]} />
-        )}
-        {papersState.data && papersState.data.total > papersState.data.items.length && (
-          <p className="table-footnote">Showing the 25 most recent of {full(papersState.data.total)} papers.</p>
-        )}
-      </ChartCard>
-
-      {/* FEATURE 3: Researcher Career Trajectory & Narrative */}
-      {career && (
-        <ChartCard id="career"
-          title="Researcher career"
-          description="Changes in research topics and publication history."
-          action={<span>{career.career_span_years} years</span>}
-        >
-          <div className="career-narrative-card">
-            <div className="career-narrative-quote">
-              <span className="narrative-label">Summary:</span>
-              <p className="narrative-text">{career.narrative}</p>
-            </div>
-
-            {career.activity_increases.length > 0 && (
-              <div className="breakthrough-callout-card">
-                <span className="breakthrough-badge">Largest increase in papers</span>
-                <div className="breakthrough-content">
-                  <strong>{career.activity_increases[0].year}</strong>
-                  <ul className="breakthrough-signals-list">
-                    {career.activity_increases[0].signals.map((sig, sIdx) => (
-                      <li key={sIdx}>{sig}</li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            )}
-
-            {/* Career Eras & Topic Transitions */}
-            {career.topic_transitions.length > 0 && (
-              <div className="career-eras-strip">
-                <span className="eras-label">Career Eras:</span>
-                <div className="eras-timeline">
-                  {career.topic_transitions.map((era, eIdx) => (
-                    <div key={eIdx} className="era-item">
-                      <span className="era-years">{era.start_year}–{era.end_year}</span>
-                      <strong className="era-name">{era.era_name}</strong>
-                      <span className="era-focus">{era.primary_focus}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </ChartCard>
-      )}
-
-      {/* FEATURE 5: Researchers With Similar Scientific Profiles */}
-      {similarState.data && similarState.data.length > 0 && (
-        <ChartCard id="similar"
-          title="Researchers with similar profiles"
-          description="Researchers with similar topics, publication venues, coauthors, and career length."
-        >
-          <div className="similar-researchers-grid">
-            {similarState.data.map(peer => (
-              <div key={peer.author_id} className="similar-researcher-card">
-                <div className="sim-card-top">
-                  <div>
-                    <h4 className="sim-peer-name">
-                      <a href={`/authors/${peer.author_id}`}>{peer.name}</a>
-                    </h4>
-                    {peer.primary_topic && <span className="sim-peer-inst">{peer.primary_topic}</span>}
-                  </div>
-                  <div className="sim-badge-wrap">
-                    <span className="sim-badge">{Math.floor(peer.similarity_score)}% Match</span>
-                  </div>
-                </div>
-
-                <div className="sim-metrics-mini">
-                  <span>{full(peer.papers)} papers</span>
-                </div>
-
-                <div className="sim-reasons-list">
-                  {peer.reasons.map((r, rIdx) => (
-                    <div key={rIdx} className="sim-reason-item">
-                      <span className="sim-reason-dot">·</span>
-                      <span>{r}</span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="sim-card-actions">
-                  <a className="button-link" href={`/authors/${peer.author_id}`}>View Dossier →</a>
-                </div>
-              </div>
+        <div>
+          <Section id="collaborators" title="Closest coauthors" note="Papers written together">
+            <RankList empty="No coauthors recorded." items={a.collaborators.map(c => ({ key: c.author_id, href: `/authors/${c.author_id}`, label: c.name, value: full(c.shared_papers) }))} />
+          </Section>
+          <Section id="venues" title="Main venues">
+            <RankList empty="No venues recorded." items={a.top_venues.map(v => ({ key: v.venue_id, href: `/venues/${v.venue_id}`, label: v.name, value: full(v.papers) }))} />
+          </Section>
+          {a.primary_topics && a.primary_topics.length > 0 && (
+            <Section title="Topics" note="Matched from words in the titles">
+              <RankList items={a.primary_topics.map(t => ({ key: t.topic_id, href: `/topics/${t.topic_id}`, label: t.topic_name, value: full(t.publication_count) }))} />
+            </Section>
+          )}
+        </div>
+      </Columns>
+      <Section id="collaboration-graph" title="Coauthor network" note="The closest coauthors, up to 20, and who of them wrote together" action={<a href={`/network?author=${id}`}>Open the full network</a>}>
+        <WhenVisible><ProfileGraph id={id} /></WhenVisible>
+      </Section>
+      {a.career_intelligence && <Career career={a.career_intelligence} />}
+      {similar.data && similar.data.length > 0 && (
+        <Section id="similar" title="Similar researchers" note="By shared topics, venues and coauthors, and by years publishing">
+          <ul className="cards">
+            {similar.data.map(peer => (
+              <li key={peer.author_id}>
+                <h3><a href={`/authors/${peer.author_id}`}><Name>{peer.name}</Name></a></h3>
+                <p className="note">{count(peer.papers, 'paper')}, {Math.floor(peer.similarity_score)}% similar</p>
+                <ul>{peer.reasons.map(r => <li key={r}>{r}</li>)}</ul>
+              </li>
             ))}
-          </div>
-        </ChartCard>
+          </ul>
+        </Section>
       )}
-
-      <ChartCard id="publications"
-        title="How has this career evolved?"
-        description="Annual publication volume and year-over-year trajectory across all active years."
-        action={<span className="coverage">Peak output: {Math.max(...a.yearly_activity.map(y => y.count), 0)} papers</span>}
-      >
-        <TimelineChart data={a.yearly_activity} showToggle />
-      </ChartCard>
-
-      <ChartCard
-        title="Productivity vs. Collaboration Analysis"
-        description="Compare solo work against collaborative team output, and trace changing co-authorship team sizes."
-      >
-        <AuthorProductivityChart data={a.productivity_breakdown} />
-      </ChartCard>
-
-      <div className="discovery-grid">
-        <ChartCard id="venues" title="Where does this researcher publish?" description="Ten most frequent venues across the full career.">
-          <VenueChart data={a.top_venues} />
-          <DataTable rows={a.top_venues} rowKey={r => r.venue_id} caption="Researcher venues" columns={[
-            { key: 'name', label: 'Venue', render: r => <a href={`/venues/${r.venue_id}`}>{r.name}</a> },
-            { key: 'papers', label: 'Papers', render: r => full(r.papers), numeric: true }
-          ]} />
-        </ChartCard>
-
-        <ChartCard id="collaborators" title="Who are the strongest collaborators?" description={`Top ${a.collaborators.length} of ${full(a.collaborator_count)} collaborators by shared publications.`}>
-          <CollaboratorStrengthChart data={a.collaborators} />
-          <DataTable rows={a.collaborators} rowKey={r => r.author_id} caption="Top collaborators" columns={[
-            { key: 'name', label: 'Researcher', render: r => <a href={`/authors/${r.author_id}`}>{r.name}</a>, value: r => r.name },
-            { key: 'shared', label: 'Shared', render: r => full(r.shared_papers), value: r => r.shared_papers, numeric: true },
-            { key: 'share', label: 'Share', render: r => `${Math.floor(r.coauthorship_share ?? 0)}%`, numeric: true },
-            { key: 'network', label: 'Network', render: r => <a className="text-link" href={`/network?author=${r.author_id}`}>Explore →</a> }
-          ]} />
-        </ChartCard>
-      </div>
-
-      <ChartCard id="collaboration-graph"
-        title="A career through collaboration"
-        description="Centered neighborhood network showing the primary collaborator cluster. Click a researcher to open their profile, or hover a connection to see shared-paper strength."
-        action={<a className="text-link" href={`/network?author=${id}`}>Open interactive graph →</a>}
-      >
-        <DeferredPanel><ProfileGraph id={id} /></DeferredPanel>
-      </ChartCard>
     </>
   )
 }
 
-function DeferredPanel({ children }: { children: ReactNode }) {
+function NewestPapers({ id, name, link }: { id: string; name: string; link: string }) {
+  const state = useResource(`author:papers:${id}`, s => api.publicationsSearch({ author_id: Number(id), sort_by: 'year', sort_order: 'desc', limit: 25 }, s))
+  const [all, setAll] = useState(false)
+  if (!state.data) return <Section id="papers" title="Newest papers"><Loading {...state} lines={8} /></Section>
+  const { items, total } = state.data
+  return (
+    <Section id="papers" title="Newest papers" action={total > items.length && <a href={link}>All {full(total)} papers</a>}>
+      {items.length ? <RecordList papers={all ? items : items.slice(0, SHOWN)} highlight={Number(id)} /> : <p className="note">DBLP has no papers for {name}.</p>}
+      {items.length > SHOWN && <button type="button" className="plain more" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show ${items.length}`}</button>}
+    </Section>
+  )
+}
+
+function Career({ career }: { career: CareerIntelligence }) {
+  const busiest = career.activity_increases[0]
+  return (
+    <Section id="career" title="Career in short">
+      <p className="prose">{career.narrative}</p>
+      <dl className="details">
+        {career.topic_transitions.map(era => <div key={era.era_name}><dt>{era.era_name}, {years(era.start_year, era.end_year)}</dt><dd>{era.primary_focus === 'No matched topic' ? 'No words in the titles match a topic' : `Mostly ${era.primary_focus}`}</dd></div>)}
+        {busiest && <div><dt>Largest increase, {busiest.year}</dt><dd>{busiest.signals.join('. ')}</dd></div>}
+      </dl>
+    </Section>
+  )
+}
+
+/** Loads its content only when it is about to be scrolled into view. */
+function WhenVisible({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
-
   useEffect(() => {
     if (!ref.current || visible) return
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) {
-        setVisible(true)
-        observer.disconnect()
-      }
-    }, { rootMargin: '320px' })
+    const observer = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) setVisible(true) }, { rootMargin: '320px' })
     observer.observe(ref.current)
     return () => observer.disconnect()
   }, [visible])
-
-  return <div ref={ref}>{visible ? children : <div className="resource-state" role="status">Scroll down to load the collaboration graph.</div>}</div>
+  return <div ref={ref} style={{ minHeight: visible ? undefined : 380 }}>{visible && children}</div>
 }
 
 function ProfileGraph({ id }: { id: string }) {
   const state = useResource(`profile-graph:${id}`, s => api.graph(new URLSearchParams({ author_id: id, limit: '21' }), s))
-  if (!state.data) return <ResourceState {...state} />
-  return <NetworkGraph
-    graph={state.data}
-    compact
-    onSelectNode={node => {
-      window.history.pushState({}, '', `/authors/${node.id}`)
-      window.dispatchEvent(new PopStateEvent('popstate'))
-    }}
-  />
+  if (!state.data) return <Loading {...state} />
+  if (!state.data.edges.length) return <p className="note">No coauthors recorded, so there is no network to draw.</p>
+  return <NetworkGraph graph={state.data} compact onCenterNode={next => navigate(`/network?author=${next}`)} />
 }

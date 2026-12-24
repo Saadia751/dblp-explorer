@@ -6,6 +6,7 @@ export type Overview = {
   total_venues: number
   first_year: number | null
   last_year: number | null
+  last_complete_year: number
   active_years: number
   average_authors_per_paper: number | null
   average_publications_per_year: number | null
@@ -184,6 +185,7 @@ export type GrowthPage = {
   recent_end: number
   historical_end: number
   minimum_recent: number
+  minimum_historical: number
   methodology: string
 }
 
@@ -545,8 +547,9 @@ export const api = {
   teamDistribution: (signal?: AbortSignal) => get<TeamDistribution[]>('/api/trends/team-distribution', signal),
   networkStats: (signal?: AbortSignal) => get<NetworkStats>('/api/network/stats', signal),
   insights: (signal?: AbortSignal) => get<Insights>('/api/insights', signal),
-  growth: (kind: 'authors' | 'venues', sort: SortKey, order: Order, offset: number, signal?: AbortSignal) =>
-    get<GrowthPage>(`/api/${kind}/${kind === 'authors' ? 'rising' : 'growth'}?sort=${sort}&order=${order}&offset=${offset}&limit=20`, signal),
+  venueSearch: (q: string, signal?: AbortSignal) => get<Venue[]>(`/api/venues/search?q=${encodeURIComponent(q)}&limit=50`, signal),
+  venueGrowth: (params: { sort: SortKey; order: Order; offset?: number; limit: number; minimum_historical: number }, signal?: AbortSignal) =>
+    get<GrowthPage>(`/api/venues/growth?sort=${params.sort}&order=${params.order}&offset=${params.offset ?? 0}&limit=${params.limit}&minimum_historical=${params.minimum_historical}`, signal),
   venueTrends: (venues: string, signal?: AbortSignal) =>
     get<{ year: number; venue: string; count: number }[]>(`/api/venues/trends?venues=${encodeURIComponent(venues)}`, signal),
   venueHeatmap: (params?: { venues?: string; start_year?: number; end_year?: number }, signal?: AbortSignal) => {

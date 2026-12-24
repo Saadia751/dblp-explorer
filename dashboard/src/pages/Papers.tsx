@@ -1,443 +1,93 @@
 import { useEffect, useState } from 'react'
-import {
-  api,
-  type PublicationItem,
-  type Topic,
-  type Overview,
-  type PublicationSearchResponse
-} from '../api'
-import { ChartCard, PageHeader } from '../components/ChartCard'
-import { MetricCard, full } from '../components/MetricCard'
-import { DataTable } from '../components/DataTable'
-import { ExportToolbar } from '../components/ExportToolbar'
-import { ShareViewButton } from '../components/ShareViewButton'
+import { api, type Author, type Topic } from '../api'
+import { CopyLinkButton, PrintButton } from '../components/Actions'
+import { Pagination } from '../components/DataTable'
+import { RecordList } from '../components/Lists'
+import { Empty, Loading, PageHeader } from '../components/Page'
+import { SearchBar } from '../components/SearchBar'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { useResource } from '../hooks/useResource'
+import { count } from '../lib/format'
+import { useUrlState } from '../lib/urlState'
 
-const PRESET_QUERIES = [
-  { label: 'All papers', q: '', topic_id: undefined },
-  { label: 'Transformers & LLMs', q: 'attention transformer neural', topic_id: undefined },
-  { label: 'Databases', q: 'relational database distributed query', topic_id: undefined },
-  { label: 'Quantum Computing', q: 'quantum computing qubits circuits', topic_id: undefined },
-  { label: 'Distributed Systems', q: 'distributed operating system consensus', topic_id: undefined },
-  { label: 'Cryptography', q: 'cryptography encryption zero knowledge', topic_id: undefined }
-]
+const DEFAULTS = { q: '', author: '', author_id: '', topic_id: '', start_year: '', end_year: '', sort_by: 'year', sort_order: 'desc', limit: '20', offset: '0', era: 'all' }
+const SORTS = { 'year-desc': 'Newest first', 'year-asc': 'Oldest first', 'title-asc': 'Title, A to Z', 'title-desc': 'Title, Z to A' }
 
-type PaperSort = 'year' | 'title'
-
-// Old links can still ask for a sort that no longer exists.
-const paperSort = (params: URLSearchParams): PaperSort => params.get('sort_by') === 'title' ? 'title' : 'year'
+// Links saved before the year fields existed name an era instead.
+const ERAS: Record<string, [string, string]> = { '2026': ['2026', '2026'], '2020-2026': ['2020', '2026'], '2020+': ['2020', '2026'], advance: ['2027', ''], '2010-2020': ['2010', '2019'], '2000-2010': ['2000', '2009'], 'pre-2000': ['', '1999'] }
+const YEAR = /^(19|20)\d\d$/
 
 export default function Papers() {
-  const initialParams = new URLSearchParams(location.search)
-  const [searchQuery, setSearchQuery] = useState(initialParams.get('q') ?? '')
-  const debouncedQuery = useDebouncedValue(searchQuery.trim())
-  const [authorQuery, setAuthorQuery] = useState(initialParams.get('author') ?? '')
-  const debouncedAuthorQuery = useDebouncedValue(authorQuery.trim())
-  const [selectedAuthorId, setSelectedAuthorId] = useState<number | undefined>(initialParams.get('author_id') ? Number(initialParams.get('author_id')) : undefined)
-  const [authorSuggestions, setAuthorSuggestions] = useState<{ author_id: number; name: string; papers: number }[]>([])
-  const [selectedTopic, setSelectedTopic] = useState<number | undefined>(initialParams.get('topic_id') ? Number(initialParams.get('topic_id')) : undefined)
-  const [selectedEra, setSelectedEra] = useState<string>(initialParams.get('era') ?? 'all')
-  const [sortBy, setSortBy] = useState<PaperSort>(paperSort(initialParams))
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>((initialParams.get('sort_order') as 'asc' | 'desc') || 'desc')
-  const [offset, setOffset] = useState(Number(initialParams.get('offset') || 0))
-  const [limit, setLimit] = useState(Number(initialParams.get('limit') || 20))
-  const [filtersOpen, setFiltersOpen] = useState(false)
-
-  const [corpus,setCorpus] = useState<Overview>()
+  const [filters, setFilters] = useUrlState(DEFAULTS)
   const [topics, setTopics] = useState<Topic[]>([])
-  const [searchRes, setSearchRes] = useState<PublicationSearchResponse | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const change = (next: Partial<typeof DEFAULTS>) => setFilters({ offset: '0', ...next })
 
+  useEffect(() => { api.topics().then(setTopics).catch(() => {}) }, [])
   useEffect(() => {
-    if (debouncedAuthorQuery.length < 2 || selectedAuthorId) { setAuthorSuggestions([]); return }
-    const controller = new AbortController()
-    api.authorSuggestions(debouncedAuthorQuery, 8, controller.signal).then(setAuthorSuggestions).catch(() => {})
-    return () => controller.abort()
-  }, [debouncedAuthorQuery, selectedAuthorId])
+    const era = ERAS[filters.era]
+    if (era) setFilters({ era: 'all', start_year: era[0], end_year: era[1] })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.era])
 
-  // Load topics list for the filter dropdown
-  useEffect(() => {
-    api.overview().then(setCorpus).catch(()=>{})
-    api.topics()
-      .then(setTopics)
-      .catch(() => {})
-  }, [])
-
-  // Calculate year range from selected era
-  let startYear: number | undefined
-  let endYear: number | undefined
-  if (selectedEra === '2026') {
-    startYear = 2026
-    endYear = 2026
-  } else if (selectedEra === '2020-2026' || selectedEra === '2020+') {
-    startYear = 2020
-    endYear = 2026
-  } else if (selectedEra === 'advance') {
-    startYear = 2027
-  } else if (selectedEra === '2010-2020') {
-    startYear = 2010
-    endYear = 2019
-  } else if (selectedEra === '2000-2010') {
-    startYear = 2000
-    endYear = 2009
-  } else if (selectedEra === 'pre-2000') {
-    endYear = 1999
+  const typed = useDebouncedValue(`${filters.q.trim()}|${filters.start_year}|${filters.end_year}`)
+  const [startYear, endYear] = typed.split('|').slice(-2)
+  const q = typed.split('|').slice(0, -2).join('|')
+  const limit = Number(filters.limit) || 20, offset = Number(filters.offset) || 0
+  const order = filters.sort_order === 'asc' ? 'asc' : 'desc'
+  const sort = `${filters.sort_by === 'title' ? 'title' : 'year'}-${order}`
+  const params = {
+    q: q.length >= 2 ? q : undefined,
+    author_id: Number(filters.author_id) || undefined,
+    topic_id: Number(filters.topic_id) || undefined,
+    start_year: YEAR.test(startYear) ? Number(startYear) : undefined,
+    end_year: YEAR.test(endYear) ? Number(endYear) : undefined,
+    sort_by: filters.sort_by === 'title' ? 'title' : 'year', sort_order: order as 'asc' | 'desc', limit, offset,
   }
-
-  // Fetch publications
-  useEffect(() => {
-    setLoading(true)
-    setError(null)
-    const controller = new AbortController()
-
-    api.publicationsSearch(
-      {
-        q: debouncedQuery || undefined,
-        author_id: selectedAuthorId,
-        topic_id: selectedTopic,
-        start_year: startYear,
-        end_year: endYear,
-        sort_by: sortBy,
-        sort_order: sortOrder,
-        limit,
-        offset
-      },
-      controller.signal
-    )
-      .then(res => {
-        if (!controller.signal.aborted) {
-          setSearchRes(res)
-          setLoading(false)
-        }
-      })
-      .catch((err: Error) => {
-        if (!controller.signal.aborted) {
-          setError(err.message || 'Failed to retrieve publications')
-          setLoading(false)
-        }
-      })
-
-    return () => controller.abort()
-  }, [debouncedQuery, selectedAuthorId, selectedEra, selectedTopic, sortBy, sortOrder, offset, limit])
-
-  const total = searchRes?.total ?? 0
-
-  useEffect(() => {
-    const params = new URLSearchParams()
-    if (searchQuery) params.set('q', searchQuery)
-    if (authorQuery) params.set('author', authorQuery)
-    if (selectedAuthorId) params.set('author_id', String(selectedAuthorId))
-    if (selectedTopic) params.set('topic_id', String(selectedTopic))
-    if (selectedEra !== 'all') params.set('era', selectedEra)
-    if (sortBy !== 'year') params.set('sort_by', sortBy)
-    if (sortOrder !== 'desc') params.set('sort_order', sortOrder)
-    if (limit !== 20) params.set('limit', String(limit))
-    if (offset) params.set('offset', String(offset))
-    const next = `${location.pathname}${params.toString() ? `?${params}` : ''}`
-    if (next !== `${location.pathname}${location.search}`) history.replaceState({}, '', next)
-  }, [searchQuery, authorQuery, selectedAuthorId, selectedTopic, selectedEra, sortBy, sortOrder, offset, limit])
-
-  useEffect(() => {
-    const restore = () => {
-      const params = new URLSearchParams(location.search)
-      setSearchQuery(params.get('q') ?? '')
-      setAuthorQuery(params.get('author') ?? '')
-      setSelectedAuthorId(params.get('author_id') ? Number(params.get('author_id')) : undefined)
-      setSelectedTopic(params.get('topic_id') ? Number(params.get('topic_id')) : undefined)
-      setSelectedEra(params.get('era') ?? 'all')
-      setSortBy(paperSort(params))
-      setSortOrder((params.get('sort_order') as 'asc' | 'desc') || 'desc')
-      setOffset(Number(params.get('offset') || 0))
-      setLimit(Number(params.get('limit') || 20))
-    }
-    window.addEventListener('popstate', restore)
-    return () => window.removeEventListener('popstate', restore)
-  }, [])
+  const reversed = Boolean(params.start_year && params.end_year && params.start_year > params.end_year)
+  const state = useResource(`papers:${JSON.stringify(params)}`, s => api.publicationsSearch(params, s))
+  const filtered = filters.q || filters.author_id || filters.topic_id || filters.start_year || filters.end_year
 
   return (
-    <div className="papers-page">
-      <PageHeader
-        title="Papers"
-        description="Search computer science publications by title, author, topic, and year."
-      >
-        <ShareViewButton />
-        <ExportToolbar title="dblp-publications-catalog" showPrint={true} />
+    <>
+      <PageHeader title="Papers" note="Search 8.7 million titles, or narrow them by researcher, topic and year">
+        <CopyLinkButton />
+        <PrintButton />
       </PageHeader>
-
-      {/* Metric Strip */}
-      <div className="metric-strip">
-        <MetricCard label="Papers" value={corpus ? full(corpus.total_publications) : "N/A"} detail="Papers in the computer science records" />
-        <MetricCard label="Publication venues" value={corpus ? full(corpus.total_venues) : "N/A"} detail="Conferences and journals" />
-        <MetricCard label="Years covered" value={corpus ? `${corpus.first_year} to ${corpus.last_year}` : "N/A"} detail={corpus ? `${corpus.active_years} years with publications` : "Loading publication dates"} />
-        <MetricCard label="Matching papers" value={full(total)} detail="Papers that match your filters" />
+      <div className="search" data-large>
+        <input type="search" aria-label="Words from the title" placeholder="Words from the title" value={filters.q} maxLength={120} onChange={e => change({ q: e.target.value })} />
+      </div>
+      <div className="filters">
+        <div className="field">
+          <span>Researcher</span>
+          {filters.author_id
+            ? <button type="button" className="chosen" onClick={() => change({ author: '', author_id: '' })}>{filters.author || `Researcher ${filters.author_id}`}<span>Remove</span></button>
+            : <SearchBar label="Any researcher" onAuthor={(a: Author) => change({ author: a.name, author_id: String(a.author_id) })} />}
+        </div>
+        <label className="field"><span>Topic</span>
+          <select value={filters.topic_id} onChange={e => change({ topic_id: e.target.value })}>
+            <option value="">Any topic</option>
+            {topics.map(t => <option key={t.topic_id} value={t.topic_id}>{t.topic_name}</option>)}
+          </select>
+        </label>
+        <label className="field year"><span>From year</span><input type="number" inputMode="numeric" min={1936} max={2030} placeholder="1936" value={filters.start_year} onChange={e => change({ start_year: e.target.value })} /></label>
+        <label className="field year"><span>To year</span><input type="number" inputMode="numeric" min={1936} max={2030} placeholder="Today" value={filters.end_year} onChange={e => change({ end_year: e.target.value })} /></label>
+        <label className="field"><span>Order</span>
+          <select value={sort} onChange={e => { const [by, dir] = e.target.value.split('-'); change({ sort_by: by, sort_order: dir }) }}>
+            {Object.entries(SORTS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="papers-filter-controls">
-        <div className="papers-search-input-box">
-          <span className="search-symbol">⌕</span>
-          <input
-            type="search"
-            className="papers-search-field"
-            aria-label="Search publication titles"
-            placeholder="Search paper titles by keyword"
-            value={searchQuery}
-            onChange={e => {
-              setSearchQuery(e.target.value)
-              setOffset(0)
-            }}
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              className="papers-clear-btn"
-              aria-label="Clear publication search"
-              onClick={() => {
-                setSearchQuery('')
-                setOffset(0)
-              }}
-            >
-              ✕
-            </button>
-          )}
-        </div>
-
-        <button className="filter-toggle" aria-expanded={filtersOpen} aria-controls="paper-filters" onClick={() => setFiltersOpen(!filtersOpen)}>Filters {filtersOpen ? "−" : "+"}</button>
-        <div id="paper-filters" className="papers-dropdowns-row" data-open={filtersOpen}>
-          <label className="select-label author-filter-label">
-            <span>Researcher:</span>
-            <div className="author-filter-control">
-              <input
-                type="search"
-                placeholder="Search by author name"
-                value={authorQuery}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && authorSuggestions[0]) {
-                    e.preventDefault()
-                    const author = authorSuggestions[0]
-                    setAuthorQuery(author.name)
-                    setSelectedAuthorId(author.author_id)
-                    setAuthorSuggestions([])
-                    setOffset(0)
-                  }
-                }}
-                onChange={e => { setAuthorQuery(e.target.value); setSelectedAuthorId(undefined); setOffset(0) }}
-              />
-              {authorSuggestions.length > 0 && <div className="author-suggestions">
-                {authorSuggestions.map(author => <button type="button" key={author.author_id} onClick={() => { setAuthorQuery(author.name); setSelectedAuthorId(author.author_id); setAuthorSuggestions([]); setOffset(0) }}>
-                  <span>{author.name}</span><small>{author.papers.toLocaleString()} papers</small>
-                </button>)}
-              </div>}
-            </div>
-          </label>
-          <label className="select-label">
-            <span>Research Discipline:</span>
-            <select
-              value={selectedTopic ?? ''}
-              onChange={e => {
-                setSelectedTopic(e.target.value ? Number(e.target.value) : undefined)
-                setOffset(0)
-              }}
-            >
-              <option value="">All CS Topics ({topics.length})</option>
-              {topics.map(t => (
-                <option key={t.topic_id} value={t.topic_id}>
-                  {t.topic_name} ({t.category})
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="select-label">
-            <span>Time Horizon:</span>
-            <select
-              value={selectedEra}
-              onChange={e => {
-                setSelectedEra(e.target.value)
-                setOffset(0)
-              }}
-            >
-              <option value="all">All Historical Eras (1936–2027)</option>
-              <option value="2026">Current Year (2026)</option>
-              <option value="2020-2026">Recent Frontier (2020–2026)</option>
-              <option value="advance">Forthcoming / Advance (2027+)</option>
-              <option value="2010-2020">Deep Learning Era (2010–2019)</option>
-              <option value="2000-2010">Web & Data Era (2000–2009)</option>
-              <option value="pre-2000">Foundational Era (Pre-2000)</option>
-            </select>
-          </label>
-
-          <label className="select-label">
-            <span>Rank By:</span>
-            <select
-              value={sortBy}
-              onChange={e => {
-                const next = e.target.value as PaperSort
-                setSortBy(next)
-                setSortOrder(next === 'title' ? 'asc' : 'desc')
-                setOffset(0)
-              }}
-            >
-              <option value="year">Publication year</option>
-              <option value="title">Title</option>
-            </select>
-          </label>
-        </div>
-
-        {/* Quick-Filter Preset Chips */}
-        <div className="papers-preset-chips" aria-label="Curated research queries">
-          <span className="chips-label">Presets:</span>
-          {PRESET_QUERIES.map(p => (
-            <button
-              key={p.label}
-              type="button"
-              className={`preset-chip ${searchQuery === p.q && selectedTopic === p.topic_id ? 'is-active' : ''}`}
-              onClick={() => {
-                setSearchQuery(p.q)
-                setSelectedTopic(p.topic_id)
-                setOffset(0)
-              }}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+      <div className="results-line">
+        <p aria-live="polite">{state.data ? count(state.data.total, 'paper') : state.error ? '' : 'Searching'}</p>
+        {filtered && <button type="button" className="plain" onClick={() => change({ q: '', author: '', author_id: '', topic_id: '', start_year: '', end_year: '' })}>Clear filters</button>}
       </div>
-
-      {(searchQuery || selectedAuthorId || selectedTopic || selectedEra !== 'all') && <div className="active-filters" aria-label="Active publication filters">
-        {searchQuery && <button onClick={()=>{setSearchQuery('');setOffset(0)}}>Keyword: {searchQuery} ×</button>}
-        {selectedAuthorId && <button onClick={()=>{setAuthorQuery('');setSelectedAuthorId(undefined);setOffset(0)}}>Author: {authorQuery} ×</button>}
-        {selectedTopic && <button onClick={()=>{setSelectedTopic(undefined);setOffset(0)}}>Topic: {topics.find(t=>t.topic_id===selectedTopic)?.topic_name} ×</button>}
-        {selectedEra !== 'all' && <button onClick={()=>{setSelectedEra('all');setOffset(0)}}>Era: {selectedEra} ×</button>}
-        <button onClick={()=>{setSearchQuery('');setAuthorQuery('');setSelectedAuthorId(undefined);setSelectedTopic(undefined);setSelectedEra('all');setOffset(0)}}>Clear filters</button>
-      </div>}
-      {/* Main Results Table */}
-      <ChartCard
-        title="Publication records"
-        description={
-          total > 0
-            ? `Displaying ${offset + 1}–${Math.min(offset + limit, total)} of ${total.toLocaleString()} publications.`
-            : 'No matching publications found.'
-        }
-      >
-        {loading && (
-          <div className="resource-state" style={{ minHeight: '200px' }}>
-            <span className="loading-spinner" />
-            <p>Searching the publication records...</p>
-          </div>
-        )}
-
-        {error && !loading && (
-          <div className="resource-state error">
-            <p>{error}</p>
-          </div>
-        )}
-
-        {!loading && !error && searchRes && (
-          <>
-            <DataTable<PublicationItem>
-              className="papers-table"
-              rows={searchRes.items}
-              rowKey={p => p.publication_id}
-              caption="Publications Catalog"
-              pagination={{total, offset, limit, onChange:(next,size)=>{setOffset(next);setLimit(size)}}}
-              sort={{ key: sortBy, order: sortOrder }}
-              onSort={key => {
-                if (key !== 'year' && key !== 'title') return
-                if (sortBy === key) setSortOrder(current => current === 'desc' ? 'asc' : 'desc')
-                else { setSortBy(key); setSortOrder('desc') }
-                setOffset(0)
-              }}
-              columns={[
-                {
-                  key: 'rank',
-                  label: '#',
-                  width: '38px',
-                  render: (_, i) => <span className="numeric-rank">{offset + i + 1}</span>
-                },
-                {
-                  key: 'title',
-                  label: 'Publication Title',
-                  render: p => (
-                    <div className="paper-table-title-cell">
-                      <a className="paper-table-link" href={`/papers/${p.publication_id}`}>
-                        <strong>{p.title}</strong>
-                      </a>
-                      <div className="paper-table-submeta">
-                        {p.type && <span className="paper-type-tag" data-type={p.type?.toLowerCase()}>{p.type}</span>}
-                        {p.venue_name && (
-                          <a className="paper-venue-link" href={p.venue_id ? `/venues/${p.venue_id}` : undefined}>
-                            {p.venue_name}
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  ),
-                  value: p => p.title
-                },
-                {
-                  key: 'authors',
-                  label: 'Authors',
-                  width: '180px',
-                  render: p => (
-                    <div className="paper-table-authors">
-                      {p.authors.length ? (
-                        p.authors.map(a => (
-                          <a key={a.author_id} className="author-table-pill" href={`/authors/${a.author_id}`}>
-                            {a.name}
-                          </a>
-                        ))
-                      ) : (
-                        <span style={{ color: 'var(--muted)', fontSize: '11px' }}>N/A</span>
-                      )}
-                    </div>
-                  )
-                },
-                {
-                  key: 'year',
-                  label: 'Year',
-                  width: '64px',
-                  render: p => <span className="numeric">{p.year ?? 'N/A'}</span>,
-                  value: p => p.year ?? 0,
-                  numeric: true
-                },
-                {
-                  key: 'topics',
-                  label: 'Field / Topic',
-                  width: '115px',
-                  render: p => (
-                    <div className="paper-table-topics">
-                      {p.topics && p.topics.length ? (
-                        p.topics.slice(0, 2).map(t => (
-                          <a key={t.topic_id} className="topic-table-pill" href={`/topics/${t.topic_id}`}>
-                            {t.topic_name}
-                          </a>
-                        ))
-                      ) : (
-                        <span style={{ color: 'var(--muted)', fontSize: '11px' }}>General CS</span>
-                      )}
-                    </div>
-                  )
-                },
-                {
-                  key: 'action',
-                  label: 'Details',
-                  width: '110px',
-                  align: 'right',
-                  render: p => (
-                    <a className="paper-inspect-link-btn" href={`/papers/${p.publication_id}`}>
-                      Open paper →
-                    </a>
-                  )
-                }
-              ]}
-            />
-
-          </>
-        )}
-      </ChartCard>
-    </div>
+      {!state.data ? <Loading {...state} lines={10} />
+        : !state.data.items.length ? <Empty><p>{reversed ? 'The first year is after the last year.' : 'No paper matches all of these filters. Titles must contain the words exactly as typed.'}</p></Empty>
+        : <>
+          <RecordList papers={state.data.items} highlight={params.author_id} />
+          <Pagination label="papers" total={state.data.total} offset={offset} limit={limit} onChange={(o, l) => { setFilters({ offset: String(o), limit: String(l) }); window.scrollTo(0, 0) }} />
+        </>}
+    </>
   )
 }
-

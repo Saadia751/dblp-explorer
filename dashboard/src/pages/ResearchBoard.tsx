@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ChartCard, PageHeader } from '../components/ChartCard'
-import { clearBoard, readBoard, removeBoardItem, BOARD_EVENT, type BoardItem, type BoardItemType } from '../lib/researchBoard'
+import { useEffect, useState } from 'react'
+import { TypeMark } from '../components/Lists'
+import { Choice, Empty, Name, PageHeader, Section } from '../components/Page'
+import { BOARD_EVENT, clearBoard, readBoard, removeBoardItem, type BoardItem, type BoardItemType } from '../lib/researchBoard'
 
-const labels: Record<BoardItemType, string> = {
-  paper: 'Papers', researcher: 'Researchers', venue: 'Venues', topic: 'Topics'
-}
+const GROUPS: { type: BoardItemType; label: string }[] = [
+  { type: 'paper', label: 'Papers' }, { type: 'researcher', label: 'Researchers' }, { type: 'venue', label: 'Venues' }, { type: 'topic', label: 'Topics' },
+]
 
 export default function ResearchBoard() {
   const [items, setItems] = useState<BoardItem[]>(readBoard)
@@ -16,51 +17,34 @@ export default function ResearchBoard() {
     return () => window.removeEventListener(BOARD_EVENT, refresh)
   }, [])
 
-  const grouped = useMemo(() => {
-    const visible = filter === 'all' ? items : items.filter(item => item.type === filter)
-    return visible.reduce<Record<string, BoardItem[]>>((groups, item) => {
-      ;(groups[item.type] ||= []).push(item)
-      return groups
-    }, {})
-  }, [items, filter])
+  const groups = GROUPS.map(g => ({ ...g, items: items.filter(i => i.type === g.type) })).filter(g => g.items.length)
+  const shown = filter !== 'all' && groups.some(g => g.type === filter) ? groups.filter(g => g.type === filter) : groups
 
   return (
     <>
-      <PageHeader title="Research board" description="Keep a short list of records you want to revisit.">
-        {items.length > 0 && <button className="button-link" type="button" onClick={() => { clearBoard(); setItems([]) }}>Clear board</button>}
+      <PageHeader title="Research board" note="Records you saved. They are kept until you close this browser tab.">
+        {items.length > 0 && <button type="button" onClick={clearBoard}>Clear board</button>}
       </PageHeader>
-
-      <div className="board-filter-row" role="group" aria-label="Filter saved records">
-        {(['all', 'paper', 'researcher', 'venue', 'topic'] as const).map(type => (
-          <button key={type} className={`segmented-button ${filter === type ? 'active' : ''}`} type="button" aria-pressed={filter === type} onClick={() => setFilter(type)}>
-            {type === 'all' ? 'Everything' : labels[type]}
-          </button>
-        ))}
-      </div>
-
-      {!items.length ? (
-        <div className="resource-state">
-          <h2>Your board is empty</h2>
-          <p>Save papers, researchers, venues, or topics as you browse.</p>
-        </div>
-      ) : !Object.keys(grouped).length ? (
-        <div className="resource-state"><p>No saved records match this filter.</p></div>
-      ) : (
-        Object.entries(grouped).map(([type, records]) => (
-          <ChartCard key={type} title={labels[type as BoardItemType]} description={`${records.length} saved record${records.length === 1 ? '' : 's'}.`}>
-            <div className="research-board-grid">
-              {records.map(item => (
-                <article className="research-board-card" key={item.key}>
-                  <span className="data-label">{labels[item.type]}</span>
-                  <h3><a href={item.href}>{item.title}</a></h3>
-                  {item.subtitle && <p>{item.subtitle}</p>}
-                  <button className="text-button" type="button" onClick={() => setItems(removeBoardItem(item.key))}>Remove</button>
-                </article>
-              ))}
-            </div>
-          </ChartCard>
-        ))
+      {!items.length && (
+        <Empty>
+          <p>Nothing saved yet. Open a paper, researcher, venue or topic and choose “Save to board”.</p>
+          <a className="button" href="/papers">Browse papers</a>
+        </Empty>
       )}
+      {groups.length > 1 && <div className="view-choice"><Choice label="Show" value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, ...groups.map(g => ({ value: g.type, label: g.label }))]} /></div>}
+      {shown.map(g => (
+        <Section key={g.type} title={g.label}>
+          <ul className="board">
+            {g.items.map(item => (
+              <li key={item.key}>
+                {item.type === 'paper' && <TypeMark type={item.recordType} />}
+                <div><a className={item.type === 'paper' ? 'record-title' : undefined} href={item.href}><Name>{item.title}</Name></a>{item.subtitle && <p className="note">{item.subtitle}</p>}</div>
+                <button type="button" className="plain" aria-label={`Remove ${item.title}`} onClick={() => { removeBoardItem(item.key); document.getElementById('page-content')?.focus({ preventScroll: true }) }}>Remove</button>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ))}
     </>
   )
 }

@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { api, type Overview as Corpus } from './api'
-import { compact } from './components/MetricCard'
-import { InteractionProvider } from './components/InteractionContext'
-import { FilterChips } from './components/FilterChips'
-const CommandPalette = lazy(() => import('./components/CommandPalette').then(m => ({ default: m.CommandPalette })))
+import { Empty, Loading, PageHeader } from './components/Page'
+import { CorpusContext } from './lib/corpus'
+import { useTheme, type Theme } from './lib/theme'
 
+const CommandPalette = lazy(() => import('./components/CommandPalette').then(m => ({ default: m.CommandPalette })))
 const Overview = lazy(() => import('./pages/Overview'))
 const Topics = lazy(() => import('./pages/Topics'))
 const TopicProfile = lazy(() => import('./pages/TopicProfile'))
@@ -19,25 +19,45 @@ const Venues = lazy(() => import('./pages/Venues'))
 const ResearchBoard = lazy(() => import('./pages/ResearchBoard'))
 const Assistant = lazy(() => import('./pages/Assistant'))
 
-const links = [
-  ['/', 'Overview'],
-  ['/board', 'Research Board'],
-  ['/papers', 'Publications'],
-  ['/authors', 'Researchers'],
-  ['/venues', 'Venues'],
-  ['/network', 'Network'],
-  ['/topics', 'Topics'],
-  ['/data-quality', 'Data Quality & Trust'],
-  ['/assistant', 'Research Assistant'],
+export type NavLink = { path: string; label: string }
+const GROUPS: { title?: string; links: NavLink[] }[] = [
+  { links: [{ path: '/', label: 'Overview' }, { path: '/board', label: 'Research board' }] },
+  { title: 'Records', links: [{ path: '/papers', label: 'Papers' }, { path: '/authors', label: 'Researchers' }, { path: '/venues', label: 'Venues' }, { path: '/topics', label: 'Topics' }] },
+  { title: 'Explore', links: [{ path: '/network', label: 'Network' }, { path: '/assistant', label: 'Assistant' }, { path: '/data-quality', label: 'Data quality' }] },
 ]
+const LINKS = GROUPS.flatMap(g => g.links)
+
+const LISTS: Record<string, () => React.JSX.Element> = {
+  '/': () => <Overview />,
+  '/board': () => <ResearchBoard />,
+  '/papers': () => <Papers />,
+  '/authors': () => <Researchers />,
+  '/venues': () => <Venues />,
+  '/topics': () => <Topics />,
+  '/assistant': () => <Assistant />,
+  '/data-quality': () => <DataQuality />,
+}
+
+const PROFILES: Record<string, (id: string) => React.JSX.Element> = {
+  authors: id => <AuthorProfile key={id} id={id} />,
+  venues: id => <VenueProfile key={id} id={id} />,
+  topics: id => <TopicProfile key={id} id={id} />,
+  papers: id => <PaperDetail key={id} id={id} />,
+}
+
+function page(path: string, search: string) {
+  const profile = path.match(/^\/(authors|venues|topics|papers)\/(\d+)\/?$/)
+  if (profile) return PROFILES[profile[1]](profile[2])
+  if (path === '/network') return <Network search={search} />
+  return LISTS[path]?.() ?? <><PageHeader title="Page not found" /><Empty><p>There is no page at this address.</p><a className="button" href="/">Open the overview</a></Empty></>
+}
 
 export default function App() {
   const [route, setRoute] = useState(() => ({ path: location.pathname, search: location.search }))
   const [menu, setMenu] = useState(false)
   const [command, setCommand] = useState(false)
   const [corpus, setCorpus] = useState<Corpus>()
-
-  useEffect(() => { document.documentElement.removeAttribute('data-theme') }, [])
+  const [theme, setTheme] = useTheme()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -49,9 +69,6 @@ export default function App() {
     document.addEventListener('keydown', shortcut)
     return () => { controller.abort(); document.removeEventListener('keydown', shortcut) }
   }, [])
-
-  const section = links.find(([p]) => p !== '/' && route.path.startsWith(p))
-  const currentLabel = section?.[1] ?? (route.path.startsWith('/authors') ? 'Researchers' : 'Corpus overview')
 
   useEffect(() => {
     const change = () => {
@@ -79,106 +96,52 @@ export default function App() {
     }
   }, [])
 
+  // Move the focus to the new page, but leave it at the top when the site first opens.
+  const opened = useRef(route)
   useEffect(() => {
-    document.title = `${links.find(([p]) => p === route.path)?.[1] ?? 'Academic Intelligence'} · DBLP Research Intelligence`
-    document.getElementById('page-content')?.focus({ preventScroll: true })
-  }, [route.path])
-
-  const author = route.path.match(/^\/authors\/(\d+)\/?$/)
-  const venue = route.path.match(/^\/venues\/(\d+)\/?$/)
-  const topic = route.path.match(/^\/topics\/(\d+)\/?$/)
-  const paper = route.path.match(/^\/papers\/(\d+)\/?$/)
-
-  const page = (author && author[1]) ? (
-    <AuthorProfile key={author[1]} id={author[1]} />
-  ) : (venue && venue[1]) ? (
-    <VenueProfile key={venue[1]} id={venue[1]} />
-  ) : (topic && topic[1]) ? (
-    <TopicProfile key={topic[1]} id={topic[1]} />
-  ) : (paper && paper[1]) ? (
-    <PaperDetail key={paper[1]} id={paper[1]} />
-  ) : route.path === '/' ? (
-    <Overview />
-  ) : route.path === '/papers' ? (
-    <Papers />
-  ) : route.path === '/authors' ? (
-    <Researchers />
-  ) : route.path === '/topics' ? (
-    <Topics />
-  ) : route.path === '/board' ? (
-    <ResearchBoard />
-  ) : route.path === '/assistant' ? (
-    <Assistant />
-  ) : route.path === '/venues' ? (
-    <Venues />
-  ) : route.path === '/network' ? (
-    <Network search={route.search} />
-  ) : route.path === '/data-quality' ? (
-    <DataQuality />
-  ) : (
-    <div className="resource-state">
-      <h1>Page not found</h1>
-      <a href="/">Back to overview</a>
-    </div>
-  )
+    if (route !== opened.current) document.getElementById('page-content')?.focus({ preventScroll: true })
+  }, [route])
 
   return (
-    <InteractionProvider>
-    <div className="app-shell">
+    <CorpusContext value={corpus}>
       <a className="skip-link" href="#page-content">Skip to main content</a>
-      <header className="app-header">
-        <a className="product-brand" href="/" aria-label="DBLP Research Intelligence home">
-          <span className="brand-symbol">D</span>
-          <span>DBLP<span className="brand-subtitle">Research Intelligence</span></span>
-        </a>
-        <nav className="header-breadcrumb" aria-label="Breadcrumb"><a href="/">Intelligence</a><span aria-hidden="true">/</span><span>{currentLabel}</span>{/^\/[^/]+\/\d+/.test(route.path) && <><span aria-hidden="true">/</span><span>Dossier</span></>}</nav>
-        <div className="corpus-ticker" aria-label="Corpus totals">{corpus ? <><span>{compact(corpus.total_publications)} papers</span><span>{compact(corpus.total_authors)} researchers</span><span>{compact(corpus.total_venues)} venues</span></> : <span>Corpus totals unavailable</span>}</div>
-        <button className="command-trigger" onClick={() => setCommand(true)} aria-haspopup="dialog" aria-label="Search all research. Use Control or Command K"><span>Search</span><kbd>Ctrl K or Command K</kbd></button>
-        <button
-          className="menu-toggle"
-          aria-expanded={menu}
-          aria-controls="primary-navigation"
-          onClick={() => setMenu(!menu)}
-        >
-          Menu
-        </button>
-      </header>
-
-      {command && <Suspense fallback={null}><CommandPalette pages={links} onClose={() => setCommand(false)} /></Suspense>}
-      <div className="app-layout">
-        <aside className={`sidebar ${menu ? 'is-open' : ''}`}>
-          <div className="sidebar-sticky">
-            <nav id="primary-navigation" aria-label="Main navigation">
-              {links.map(([path, label], index) => (<div key={path}>{[2, 5].includes(index) && <span className="nav-group">{index === 2 ? 'Corpus' : 'Workspace'}</span>}
-                <a
-                  key={path}
-                  href={path}
-                  aria-current={(path === '/' ? route.path === '/' : route.path.startsWith(path)) ? 'page' : undefined}
-                >
-                  <span>{label}</span>
-                  <span aria-hidden="true">↗</span>
-                </a></div>
+      <div className="app">
+        <div className="sidebar" data-open={menu}>
+          <div className="sidebar-top">
+            <a className="brand" href="/">DBLP <span>Research Intelligence</span></a>
+            <button type="button" className="plain" onClick={() => setCommand(true)} aria-haspopup="dialog">Search</button>
+            <button type="button" className="plain" aria-expanded={menu} aria-controls="navigation" onClick={() => setMenu(!menu)}>{menu ? 'Close' : 'Menu'}</button>
+          </div>
+          <div className="sidebar-body" id="navigation">
+            <nav aria-label="Main">
+              {GROUPS.map((group, i) => (
+                <div key={i}>
+                  {group.title && <p>{group.title}</p>}
+                  {group.links.map(({ path, label }) => (
+                    <a key={path} href={path} aria-current={(path === '/' ? route.path === '/' : route.path.startsWith(path)) ? 'page' : undefined}>{label}</a>
+                  ))}
+                </div>
               ))}
             </nav>
-            <div className="sidebar-footer">
-              <p className="sidebar-note">Use the records to support research decisions.</p>
-              <span className="data-label">DBLP indexed records</span>
-            </div>
+            <label className="theme-choice">
+              Theme
+              <select value={theme} onChange={e => setTheme(e.target.value as Theme)}>
+                <option value="system">Same as device</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
           </div>
-        </aside>
+        </div>
 
-        <main className="page-content" id="page-content" tabIndex={-1}>
-          <FilterChips />
-          <Suspense fallback={<div className="resource-state" role="status">Loading research data...</div>}>
-            {page}
-          </Suspense>
-          <footer className="app-footer">
-            <span>DBLP / Research Intelligence</span>
-            <span>Papers, people, venues, topics, and networks</span>
+        <main id="page-content" tabIndex={-1}>
+          <Suspense fallback={<Loading />}>{page(route.path, route.search)}</Suspense>
+          <footer className="footer">
+            <p>Data from the <a href="https://dblp.org" target="_blank" rel="noopener noreferrer">DBLP computer science bibliography</a>. It has no citation counts, so paper counts here show activity, not influence.</p>
           </footer>
         </main>
       </div>
-    </div>
-    </InteractionProvider>
+      {command && <Suspense fallback={null}><CommandPalette pages={LINKS} onClose={() => setCommand(false)} /></Suspense>}
+    </CorpusContext>
   )
 }

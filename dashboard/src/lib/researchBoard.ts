@@ -6,6 +6,8 @@ export type BoardItem = {
   id: string | number
   title: string
   subtitle?: string
+  /** DBLP type of a saved paper, for its color. */
+  recordType?: string | null
   href: string
   addedAt: number
 }
