@@ -11,7 +11,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import httpx
+import httpx2
 from openai import OpenAI
 from backend.app.services.abstract_service import get_cached_abstract
 
@@ -54,7 +54,7 @@ def main():
     client = OpenAI(
         base_url="http://localhost:11434/v1",
         api_key="ollama",
-        timeout=httpx.Timeout(60.0, connect=5.0),
+        timeout=httpx2.Timeout(60.0, connect=5.0),
     )
 
     csv_path = ROOT / 'data' / 'benchmarks' / 'dblp_qa.csv'

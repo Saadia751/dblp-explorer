@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[3]
 load_dotenv(ROOT / ".env")
 
 import duckdb
-import httpx
+import httpx2
 from openai import OpenAI
 
 from ..database import get_connection, DB_PATH
@@ -514,7 +514,7 @@ def _get_groq_client() -> OpenAI | None:
     return OpenAI(
         base_url=GROQ_BASE_URL,
         api_key=GROQ_API_KEY,
-        timeout=httpx.Timeout(8.0, connect=3.5),
+        timeout=httpx2.Timeout(8.0, connect=3.5),
     )
 
 
@@ -522,14 +522,14 @@ def _get_ollama_client() -> OpenAI:
     return OpenAI(
         base_url=OLLAMA_BASE_URL,
         api_key="ollama",
-        timeout=httpx.Timeout(60.0, connect=5.0),
+        timeout=httpx2.Timeout(60.0, connect=5.0),
     )
 
 
 def is_local_ollama_ready(model: str = OLLAMA_MODEL) -> bool:
     """Check if the local Ollama instance is running and has the model available."""
     try:
-        resp = httpx.get(f"http://localhost:11434/api/tags", timeout=1.0)
+        resp = httpx2.get(f"http://localhost:11434/api/tags", timeout=1.0)
         if resp.status_code == 200:
             models = resp.json().get("models", [])
             model_names = [m.get("name", "") for m in models]
