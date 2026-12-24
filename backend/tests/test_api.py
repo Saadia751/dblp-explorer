@@ -40,7 +40,7 @@ class IntelligenceAPI(TestCase):
         ]
         c.executemany("INSERT INTO publications VALUES (?, ?, ?, ?, ?, ?)", papers)
         c.execute('CREATE TABLE publication_authors(publication_id BIGINT, author_id BIGINT)')
-        c.executemany('INSERT INTO publication_authors VALUES (?,?)', [(1,1),(2,1),(2,2),(3,1),(3,2),(4,1),(4,3),(5,3),(6,3),(7,3),(8,1),(9,4)])
+        c.executemany('INSERT INTO publication_authors VALUES (?,?)', [(1,1),(2,1),(2,2),(3,2),(3,1),(4,1),(4,3),(5,3),(6,3),(7,3),(8,1),(9,4)])
         c.execute('CREATE TABLE author_stats AS SELECT a.author_id, a.name, COUNT(pa.publication_id) AS publication_count FROM authors a LEFT JOIN publication_authors pa USING(author_id) GROUP BY a.author_id,a.name')
         c.execute('CREATE TABLE venue_stats AS SELECT v.name, COUNT(p.publication_id) AS publication_count FROM venues v LEFT JOIN publications p USING(venue_id) GROUP BY v.name')
         c.execute('CREATE TABLE publication_year_stats AS SELECT year, COUNT(*) AS publication_count FROM publications WHERE year IS NOT NULL GROUP BY year')
@@ -102,6 +102,12 @@ class IntelligenceAPI(TestCase):
         self.assertIn('productivity_breakdown', a)
         self.assertEqual(a['top_venues'][0]['papers'], 5)
         self.assertEqual(sum(r['count'] for r in a['yearly_activity']), 4)
+
+    def test_authors_keep_the_order_of_the_paper(self):
+        # Paper 3 is not in id order and paper 4 is not in name order.
+        self.assertEqual([a['author_id'] for a in self.get('/api/publications/3')['authors']], [2, 1])
+        found = self.get('/api/publications/search?q=Cybersecurity')['items'][0]
+        self.assertEqual([a['author_id'] for a in found['authors']], [1, 3])
 
     def test_author_without_publications(self):
         a = self.get('/api/authors/5')

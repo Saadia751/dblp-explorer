@@ -98,7 +98,7 @@ def search_publications(
     FROM publication_authors pa
     JOIN authors a USING(author_id)
     WHERE pa.publication_id IN ({marks})
-    ORDER BY pa.publication_id, a.name
+    ORDER BY pa.publication_id, pa.rowid
     """, pub_ids)
 
     topic_rows = query(f"""
@@ -168,7 +168,7 @@ def publication_detail(publication_id: int = Path(ge=1)):
     FROM publication_authors pa
     JOIN authors a USING(author_id)
     WHERE pa.publication_id = ?
-    ORDER BY a.author_id
+    ORDER BY pa.rowid
     """, (publication_id,))
     author_items = [PublicationAuthor(**a) for a in authors]
 
