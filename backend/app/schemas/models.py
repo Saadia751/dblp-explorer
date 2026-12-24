@@ -439,7 +439,7 @@ class AssistantExportRequest(BaseModel):
 # ====================================================================
 
 # Career Intelligence
-class BreakthroughMoment(BaseModel):
+class ActivityIncrease(BaseModel):
     year: int
     growth_pct: float
     papers_in_year: int
@@ -458,14 +458,12 @@ class TopicTransitionEra(BaseModel):
 
 
 class CareerIntelligence(BaseModel):
-    career_stage: str
-    career_stage_description: str
     career_span_years: int
     first_year: int
     latest_year: int
     peak_year: int
     peak_papers: int
-    breakthrough_moments: list[BreakthroughMoment] = []
+    activity_increases: list[ActivityIncrease] = []
     topic_transitions: list[TopicTransitionEra] = []
     narrative: str
 

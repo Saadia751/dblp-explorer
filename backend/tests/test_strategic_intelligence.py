@@ -12,12 +12,12 @@ class TestStrategicIntelligence(unittest.TestCase):
         res = client.get('/api/authors/3090611/career')
         self.assertEqual(res.status_code, 200)
         career = res.json()
-        self.assertIn('career_stage', career)
+        self.assertNotIn('career_stage', career)
         self.assertIn('career_span_years', career)
         self.assertIn('narrative', career)
         self.assertIsInstance(career['narrative'], str)
         self.assertGreater(len(career['narrative']), 30)
-        self.assertIn('breakthrough_moments', career)
+        self.assertIn('activity_increases', career)
         self.assertIn('topic_transitions', career)
 
     def test_author_similarity(self):

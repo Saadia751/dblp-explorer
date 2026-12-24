@@ -16,7 +16,7 @@ def _main_topic(rows: Iterable[dict]) -> str:
 
 
 def compute_career_intelligence(author_id: int) -> dict[str, Any] | None:
-    """Return career stage, activity spikes and topic changes, or None without dated papers."""
+    """Return the career span, busy years and topic changes, or None without dated papers."""
     # 1. Author yearly publications and co-authors
     years_data = query("""
     WITH author_pubs AS (
@@ -94,23 +94,8 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any] | None:
     top_topic_names = [t['topic_name'] for t in overall_topics] or [NO_TOPIC]
     primary_domain = top_topic_names[0]
 
-    # 3. Detect Career Stage
-    if career_span <= 7:
-        stage = "Early-Career"
-        stage_desc = f"First paper in {first_year}; {career_span} years between first and latest paper."
-    elif career_span <= 15:
-        stage = "Growth Phase"
-        stage_desc = f"{career_span} years between first and latest paper."
-    elif any(y['year'] >= 2018 and y['papers'] >= 15 for y in years_data):
-        stage = "Breakthrough Phase"
-        stage_desc = f"{career_span} years between first and latest paper, with at least 15 papers in one year since 2018."
-    else:
-        stage = "Mature Phase"
-        stage_desc = f"{career_span} years between first and latest paper ({first_year}–{latest_year})."
-
-    # 4. Breakthrough Moments Detection
-    breakthrough_moments = []
-    # Scan for rolling acceleration spikes
+    # 3. Years with far more papers than the year before
+    increases = []
     for i in range(1, len(years_data)):
         prev = years_data[i - 1]
         curr = years_data[i]
@@ -127,7 +112,7 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any] | None:
                 f"{new_coauthors} first-time coauthors",
                 f"Most frequent topic: {focus_topic}"
             ]
-            breakthrough_moments.append({
+            increases.append({
                 "year": year,
                 "growth_pct": round(growth, 1),
                 "papers_in_year": curr['papers'],
@@ -137,11 +122,10 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any] | None:
                 "description": f"{curr['papers']} papers in {year}, up from {prev['papers']} in {prev['year']}, with {new_coauthors} first-time coauthors."
             })
 
-    # Sort breakthrough moments by growth and take top 2
-    breakthrough_moments.sort(key=lambda x: x['growth_pct'] * x['papers_in_year'], reverse=True)
-    top_breakthroughs = breakthrough_moments[:2]
+    # Keep the two largest, weighing growth by the number of papers
+    increases.sort(key=lambda x: x['growth_pct'] * x['papers_in_year'], reverse=True)
 
-    # 5. Topic Transitions / Career Eras
+    # 4. Main topic in each half of the career
     eras = []
     if career_span >= 10:
         mid_split = first_year + (career_span // 2)
@@ -172,7 +156,7 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any] | None:
             "description": f"Most frequent topic: {primary_domain}."
         })
 
-    # 6. Summary sentence
+    # 5. Summary sentence
     author_row = query("SELECT name FROM authors WHERE author_id = ?", (author_id,))
     author_name = author_row[0]['name'] if author_row else "This researcher"
 
@@ -190,14 +174,12 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any] | None:
     )
 
     return {
-        "career_stage": stage,
-        "career_stage_description": stage_desc,
         "career_span_years": career_span,
         "first_year": first_year,
         "latest_year": latest_year,
         "peak_year": peak_year,
         "peak_papers": peak_papers,
-        "breakthrough_moments": top_breakthroughs,
+        "activity_increases": increases[:2],
         "topic_transitions": eras,
         "narrative": narrative
     }

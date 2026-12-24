@@ -301,7 +301,7 @@ export type AuthorMomentumPage = {
 }
 
 // Career Intelligence
-export type BreakthroughMoment = {
+export type ActivityIncrease = {
   year: number
   growth_pct: number
   papers_in_year: number
@@ -320,14 +320,12 @@ export type TopicTransitionEra = {
 }
 
 export type CareerIntelligence = {
-  career_stage: string
-  career_stage_description: string
   career_span_years: number
   first_year: number
   latest_year: number
   peak_year: number
   peak_papers: number
-  breakthrough_moments: BreakthroughMoment[]
+  activity_increases: ActivityIncrease[]
   topic_transitions: TopicTransitionEra[]
   narrative: string
 }

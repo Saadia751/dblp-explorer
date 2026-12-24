@@ -86,12 +86,8 @@ export default function AuthorProfile({ id }: { id: string }) {
       {career && (
         <ChartCard id="career"
           title="Researcher career"
-          description="Career stages, changes in research topics, and publication history."
-          action={
-            <span className={`career-stage-tag stage-${career.career_stage.toLowerCase().replace(/\s+/g, '-')}`}>
-              {career.career_stage} ({career.career_span_years} years)
-            </span>
-          }
+          description="Changes in research topics and publication history."
+          action={<span>{career.career_span_years} years</span>}
         >
           <div className="career-narrative-card">
             <div className="career-narrative-quote">
@@ -99,14 +95,13 @@ export default function AuthorProfile({ id }: { id: string }) {
               <p className="narrative-text">{career.narrative}</p>
             </div>
 
-            {/* Breakthrough Moments */}
-            {career.breakthrough_moments.length > 0 && (
+            {career.activity_increases.length > 0 && (
               <div className="breakthrough-callout-card">
                 <span className="breakthrough-badge">Largest increase in papers</span>
                 <div className="breakthrough-content">
-                  <strong>{career.breakthrough_moments[0].year}</strong>
+                  <strong>{career.activity_increases[0].year}</strong>
                   <ul className="breakthrough-signals-list">
-                    {career.breakthrough_moments[0].signals.map((sig, sIdx) => (
+                    {career.activity_increases[0].signals.map((sig, sIdx) => (
                       <li key={sIdx}>{sig}</li>
                     ))}
                   </ul>
