@@ -1,4 +1,4 @@
-# DBLP-QA Benchmark Evaluation: RAGScholar vs. DBLP Research Intelligence
+# DBLP-QA benchmark: RAGScholar and DBLP Explorer
 
 ## Executive Summary
 
@@ -15,7 +15,7 @@ We evaluated:
 
 ### A. Retrieval Performance (RQ1)
 
-| Metric | RAGScholar (Paper) | DBLP Research Intelligence (Our System) | Disparity Root Cause |
+| Metric | RAGScholar (Paper) | DBLP Explorer (Our System) | Disparity Root Cause |
 | :--- | :--- | :--- | :--- |
 | **Index Contents** | Titles + Abstracts (4.6M docs) | Titles Only (8.73M docs) | Metadata Scope |
 | **Retriever Architecture** | Apache Lucene BM25 | Faiss HNSW (MiniLM-L6-v2) + SQLite FTS5 | Hybrid (Semantic + Lexical) |
@@ -51,41 +51,19 @@ By inspecting the per-query breakdown in `reports/dblp_qa_retrieval_results.json
 
 ---
 
-## 2. Generation & Answer Quality (RQ2 & RQ4)
+## 2. Answers
 
-When our local model (`qwen2.5-coder:7b`) receives proper context or answers domain concepts:
-* **ROUGE-L F1**: Achieved **~0.3556** (compared to Mistral-7B's paper benchmark average of **0.34** on Top-5-CD and **0.21** on No-Context).
-* **Latency**: Local CPU inference on the Intel i5 machine takes **~25s per response** (`num_thread: 8`, `num_predict: 100`).
+`reports/dblp_qa_generation_comparison.json` has a small test of the local model (`qwen2.5-coder:7b`) on 6 of the 50 questions. The average ROUGE-L was 0.20 without any context and 0.46 when the model was given the abstract of the right paper. Six questions are too few to compare with the paper's results, and the test skipped the search step.
 
 ---
 
-## 3. Core Architectural Insight: Two Different Paradigms
+## 3. What each system is for
 
-| Dimension | RAGScholar (Paper) | DBLP Research Intelligence (Our Project) |
+| | RAGScholar (paper) | This project |
 | :--- | :--- | :--- |
-| **Primary Domain** | **Scientific Paper Reading / QA** | **Bibliographic Intelligence & Analytics** |
-| **Questions Handled** | "What is method X?", "What did paper Y find?" | "Who are the top authors in Topic X?", "Which institution published most at NeurIPS?", "Trace the citation lineage of paper Z", "Compare MIT vs Stanford" |
-| **Underlying Engine** | Lucene BM25 over abstract text blobs | DuckDB SQL (8.7M publications, citations, authors, affiliations, venues) + Title Vector Search |
-| **What RAGScholar CANNOT do** | Multi-table relational queries, author rankings, institutional analytics, citation graphs | |
-| **What our project lacks for Paper QA** | Abstract text corpus (DBLP XML dumps do not include abstracts) | |
+| Searches | Titles and abstracts of 4.6M papers | Titles of 8.73M papers |
+| Answers | What a paper says: "What is method X?" | What DBLP records: "Who published most at SIGMOD?", "How many papers in 2024?" |
+| How | BM25 text search, then a language model | SQL on the DBLP tables, plus title search |
+| Cannot do | Counts, rankings and coauthor questions were not part of its evaluation | Questions about the content of papers, because DBLP has no abstracts. It has no citations or affiliations either |
 
----
-
-## 4. Deductions: What Can We Do?
-
-We have three actionable paths moving forward:
-
-### Option 1: Complementary Positioning (Keep Distinct Focus)
-* Acknowledge that DBLP XML is a **bibliographic metadata corpus**, not a full-text repository.
-* Keep our primary focus on **Bibliographic Intelligence, Text-to-SQL analytics, citation lineage, and research trends** (which RAGScholar completely lacks).
-* For paper-content questions, gracefully respond with the identified publication details, venue, authors, and DOI link for reading the abstract/paper.
-
-### Option 2: Build the "Super-System" — Add Abstract Retrieval Layer
-* If we want to outperform RAGScholar at scientific QA while preserving our superior analytical powers:
-  1. Ingest paper abstracts (either cached via open APIs like Semantic Scholar/OpenAlex, or indexing an abstract sidecar for key computer science domains).
-  2. Implement an **Abstract RAG Tool** inside `backend/app/services/agentic_rag.py`:
-     - If user asks an analytical question ("Who published..."), execute DuckDB SQL.
-     - If user asks a methodological question ("What is CtRL-Sim?"), route to abstract retrieval and generate answers using the paper's proven `Top-3-CD` strategy.
-
-### Option 3: Query Reformulation & Title Enhancement
-* When answering scientific definition questions, have the Agent formulate targeted entity queries (e.g., stripping abstract question framing and focusing on the core concept name like "CtRL-Sim" or "ZAL").
+Adding abstracts would be the way to close the gap in section 1. The project does not do that.
