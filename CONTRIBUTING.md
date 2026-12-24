@@ -14,7 +14,7 @@ Setup is in the [README](README.md#-quick-start).
 | Excel and CSV exports | `backend/app/services/paper_export.py` |
 | A page | `dashboard/src/pages/`, with its address in `dashboard/src/App.tsx` |
 | Calls from the dashboard to the API | `dashboard/src/api.ts` |
-| Styles | `dashboard/src/intelligence.css`; colors and fonts in `dashboard/src/styles/tokens.css` |
+| Styles | `dashboard/src/styles/app.css`; colors and fonts in `dashboard/src/styles/tokens.css` |
 | How the database is built | `scripts/` |
 | Speed and quality measurements | `scripts/benchmarks/`, with results in `reports/` |
 | The one-time title repair | `scripts/title_repair/`, explained in `docs/assistant/` |
@@ -25,7 +25,7 @@ Setup is in the [README](README.md#-quick-start).
 - **A table in `scripts/parse_dblp.py` or `scripts/build_*.py`:** the routes that read it, the fixtures in `backend/tests/`, and the tables the assistant may read (`ASSISTANT_TABLES` and `DB_SCHEMA_PROMPT` in `agentic_rag.py`).
 - **The database file:** the title search index is tied to its checksum. A changed file needs a new index.
 - **A script's folder:** scripts find the project root from their own location, so update `parents[...]` when moving one.
-- **CSS class names:** `status-…` and `stage-…` names are put together at run time, so a text search does not find them.
+- **Color:** in the dashboard a color always means a record type (`dashboard/src/lib/recordTypes.ts`). Everything else is grey. A new color needs a value for the light and the dark theme in `tokens.css`.
 
 ## Rules for data
 

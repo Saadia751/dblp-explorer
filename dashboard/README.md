@@ -1,6 +1,6 @@
 # DBLP Research Intelligence
 
-The dashboard uses the existing FastAPI, DuckDB, React, TypeScript, Recharts and D3 stack. No database migrations, XML parsing or additional runtime dependencies are required.
+The dashboard is built with React, TypeScript, Vite, Recharts and D3, with plain CSS. Its font, IBM Plex (SIL Open Font License), is installed with the other packages and served from the dashboard itself.
 
 ## Run locally
 
@@ -23,17 +23,23 @@ Open http://127.0.0.1:5173. API documentation: http://127.0.0.1:8000/docs.
 
 ## Pages
 
-- `/`: publication history, dataset metrics, leading researchers and venues, publication types.
+- `/`: search, papers per year by record type, team size, decades, and the largest venues and researchers.
 - `/board`: papers, people, venues and topics saved for the current browser session.
 - `/papers`, `/papers/:id`: publication search and details.
 - `/authors`, `/authors/:id`: researcher list and profiles.
-- `/venues`, `/venues/:id`: venue rankings and profiles.
-- `/network?author=:id`: researcher-centered network with strength, node count and year filters.
+- `/venues`, `/venues/:id`: the largest venues, their growth, their papers year by year, and profiles.
+- `/network?author=:id`: the coauthors of one researcher, filtered by papers together, number of people and years.
 - `/topics`, `/topics/:id`: topics matched from title keywords.
 - `/data-quality`: how complete the data is and how each number is calculated.
 - `/assistant`: questions in plain language.
 
-Use the header search to find a researcher or venue. Tab/arrow keys navigate search results; Escape dismisses them. Graph nodes support keyboard profile navigation; the accompanying table supports recentering. Timeline charts offer a data table and a draggable time range.
+Ctrl K (⌘ K on a Mac) opens a search over papers, researchers, venues, topics and pages. In a list of suggestions the arrow keys move, Enter opens and Escape closes. In the network, Tab moves between people and Enter selects one. The charts of papers per year can be shown as a table, and so can the network.
+
+The light or dark theme follows the device until one is chosen in the menu.
+
+## Design
+
+Color has one meaning, the type of a record: journal, conference, thesis or book. Everything else is grey. Years that DBLP has not finished collecting are drawn with a dashed outline or left out. Colors, both themes and fonts are in `src/styles/tokens.css`, all other styles in `src/styles/app.css`.
 
 ## Checks
 
