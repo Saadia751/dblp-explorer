@@ -112,25 +112,18 @@ def compute_network_intelligence(nodes: list[dict], edges: list[dict], center_id
     comm_map = {orig_lbl: new_id + 1 for new_id, orig_lbl in enumerate(sorted_comms)}
     community_assignments = {u: comm_map[labels[u]] for u in node_ids}
 
-    # Derive community research area profiles & descriptors
-    community_descriptors = [
-        "Core Research Group",
-        "Cross-Domain Explorers",
-        "Systems & Infrastructure Lab",
-        "Machine Learning & Data Hub",
-        "Theoretical Computing Core",
-        "Applications & Engineering Circle",
-        "Emerging Technology Cluster",
-        "Interdisciplinary Nexus"
-    ]
-
+    # Name each group after its most published member; the graph says nothing about its subject
+    by_id = {str(n['id']): n for n in nodes}
+    labels_by_group = {}
     communities_summary = []
     for c_id in range(1, len(sorted_comms) + 1):
         c_nodes = [u for u in node_ids if community_assignments[u] == c_id]
-        label_idx = (c_id - 1) % len(community_descriptors)
+        lead = by_id[max(c_nodes, key=lambda u: by_id[u]['publications'])]['name']
+        others = len(c_nodes) - 1
+        labels_by_group[c_id] = lead if not others else f"{lead} and {others} other{'s' if others > 1 else ''}"
         communities_summary.append({
             "community_id": c_id,
-            "label": f"Cluster {c_id}: {community_descriptors[label_idx]}",
+            "label": labels_by_group[c_id],
             "size": len(c_nodes),
             "member_ids": c_nodes
         })
@@ -149,9 +142,8 @@ def compute_network_intelligence(nodes: list[dict], edges: list[dict], center_id
     for n in nodes:
         u = str(n['id'])
         c_id = community_assignments.get(u, 1)
-        label_idx = (c_id - 1) % len(community_descriptors)
         n['community_id'] = c_id
-        n['community_label'] = f"Cluster {c_id}: {community_descriptors[label_idx]}"
+        n['community_label'] = labels_by_group[c_id]
         n['degree_centrality'] = degree_centrality.get(u, 0.0)
         n['betweenness_centrality'] = norm_betweenness.get(u, 0.0)
         n['pagerank'] = normalized_pr.get(u, 0.0)

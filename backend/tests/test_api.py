@@ -459,6 +459,9 @@ class IntelligenceAPI(TestCase):
         first_node = graph['nodes'][0]
         self.assertIn('community_id', first_node)
         self.assertIn('community_label', first_node)
+        names = {n['name'] for n in graph['nodes']}
+        for group in graph['communities']:
+            self.assertIn(group['label'].split(' and ')[0], names)
         self.assertIn('degree_centrality', first_node)
         self.assertIn('pagerank', first_node)
 

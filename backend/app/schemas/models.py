@@ -125,7 +125,7 @@ class GraphNode(BaseModel):
     publications: int
     collaborators: int
     community_id: int = 1
-    community_label: str = "Core Cluster"
+    community_label: str = ""
     degree_centrality: float = 0.0
     betweenness_centrality: float = 0.0
     pagerank: float = 0.0
