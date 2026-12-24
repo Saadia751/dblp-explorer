@@ -5,12 +5,15 @@ and fetches missing abstracts on demand from OpenAlex (primary) and Semantic Sch
 """
 from __future__ import annotations
 
+import html
 import json
 import logging
 from pathlib import Path
 import re
 import sqlite3
 import time
+import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -21,6 +24,11 @@ CACHE_DB_PATH = ROOT / 'database' / 'abstracts_cache.sqlite'
 _log = logging.getLogger(__name__)
 
 USER_AGENT = 'DBLP-Research-Intelligence/1.0 (mailto:research@dblp-intelligence.local)'
+
+# How the paper was matched. Older rows ('openalex', 'semanticscholar') took the first search
+# result, which was sometimes another paper, so they are kept in the file but not used.
+CHECKED_SOURCES = ('openalex-title', 'semanticscholar-title', 'paper-id')
+_paused_until: dict[str, float] = {}
 
 
 def get_db_connection() -> sqlite3.Connection:
@@ -51,13 +59,15 @@ def init_abstract_db() -> None:
 def get_cached_abstract(db_key: str | None = None, publication_id: int | None = None) -> str | None:
     """Retrieve an abstract from local SQLite cache if available."""
     init_abstract_db()
+    checked = f"source IN ({','.join('?' for _ in CHECKED_SOURCES)})"
     with get_db_connection() as conn:
         if db_key:
-            row = conn.execute('SELECT abstract FROM paper_abstracts WHERE db_key = ?', (db_key,)).fetchone()
+            row = conn.execute(f'SELECT abstract FROM paper_abstracts WHERE db_key = ? AND {checked}', (db_key, *CHECKED_SOURCES)).fetchone()
             if row and row[0]:
                 return row[0]
         if publication_id is not None:
-            row = conn.execute('SELECT abstract FROM paper_abstracts WHERE publication_id = ?', (publication_id,)).fetchone()
+            row = conn.execute(f'SELECT abstract FROM paper_abstracts WHERE publication_id = ? AND {checked}',
+                               (publication_id, *CHECKED_SOURCES)).fetchone()
             if row and row[0]:
                 return row[0]
     return None
@@ -69,7 +79,7 @@ def save_cached_abstract(
     abstract: str,
     publication_id: int | None = None,
     doi: str | None = None,
-    source: str = 'openalex'
+    source: str = 'openalex-title'
 ) -> None:
     """Persist an abstract into the SQLite sidecar cache."""
     if not abstract or not abstract.strip():
@@ -107,54 +117,74 @@ def _clean_title_for_search(title: str) -> str:
     return ' '.join(cleaned.split())
 
 
-def fetch_from_openalex(title: str, doi: str | None = None) -> str | None:
-    """Fetch publication abstract from OpenAlex API."""
-    try:
-        # Case 1: Fetch via DOI if provided
-        if doi:
-            clean_doi = doi.strip()
-            if clean_doi.startswith('http'):
-                url = f"https://api.openalex.org/works/{clean_doi}"
-            else:
-                url = f"https://api.openalex.org/works/https://doi.org/{clean_doi}"
-            req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
-            with urllib.request.urlopen(req, timeout=6.0) as resp:
-                data = json.loads(resp.read().decode('utf-8'))
-                abstract = _reconstruct_openalex_abstract(data.get('abstract_inverted_index'))
-                if abstract and len(abstract) > 30:
-                    return abstract
+def _title_key(title: str | None) -> str:
+    """Letters and digits only, so punctuation, case, accents and markup do not matter."""
+    plain = re.sub(r'<[^>]+>', '', html.unescape(title or ''))
+    letters = ''.join(ch for ch in unicodedata.normalize('NFKD', plain) if not unicodedata.combining(ch))
+    return re.sub(r'[\W_]+', '', letters.casefold())
 
-        # Case 2: Fetch via title search
-        clean_title = _clean_title_for_search(title)
-        encoded_title = urllib.parse.quote(clean_title)
-        url = f"https://api.openalex.org/works?search={encoded_title}&per_page=3"
+
+def _same_paper(title: str, year: int | None, found_title: str | None, found_year: int | None) -> bool:
+    """Search results are only similar papers. Require the same title and, when known, a close year."""
+    if not _title_key(title) or _title_key(title) != _title_key(found_title):
+        return False
+    return not year or not found_year or abs(int(year) - int(found_year)) <= 2
+
+
+def _get_json(url: str) -> dict[str, Any]:
+    """GET JSON, and stop calling a service for as long as it says it is over quota."""
+    host = urllib.parse.urlsplit(url).netloc
+    if time.monotonic() < _paused_until.get(host, 0):
+        raise RuntimeError(f'{host} is over its request limit')
+    try:
         req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
         with urllib.request.urlopen(req, timeout=6.0) as resp:
-            data = json.loads(resp.read().decode('utf-8'))
-            results = data.get('results', [])
-            for work in results:
-                abstract = _reconstruct_openalex_abstract(work.get('abstract_inverted_index'))
-                if abstract and len(abstract) > 30:
-                    return abstract
+            return json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            wait = exc.headers.get('Retry-After', '')
+            _paused_until[host] = time.monotonic() + (int(wait) if wait.isdigit() else 60)
+            _log.warning('%s refused more abstract requests; pausing', host)
+        raise
+
+
+def fetch_from_openalex(title: str, doi: str | None = None, year: int | None = None) -> str | None:
+    """Fetch the abstract of this exact paper from OpenAlex, by DOI or by title."""
+    try:
+        if doi:
+            clean_doi = doi.strip()
+            if not clean_doi.startswith('http'):
+                clean_doi = f'https://doi.org/{clean_doi}'
+            data = _get_json(f'https://api.openalex.org/works/{clean_doi}')
+            abstract = _reconstruct_openalex_abstract(data.get('abstract_inverted_index'))
+            if abstract and len(abstract) > 30:
+                return abstract
+
+        encoded_title = urllib.parse.quote(_clean_title_for_search(title))
+        data = _get_json(f'https://api.openalex.org/works?search={encoded_title}&per_page=3')
+        for work in data.get('results', []):
+            if not _same_paper(title, year, work.get('title'), work.get('publication_year')):
+                continue
+            abstract = _reconstruct_openalex_abstract(work.get('abstract_inverted_index'))
+            if abstract and len(abstract) > 30:
+                return abstract
     except Exception as exc:
         _log.debug('OpenAlex fetch failed for %r: %s', title[:40], exc)
     return None
 
 
-def fetch_from_semantic_scholar(title: str) -> str | None:
-    """Fallback: Fetch publication abstract from Semantic Scholar Graph API."""
+def fetch_from_semantic_scholar(title: str, year: int | None = None) -> str | None:
+    """Fallback: fetch the abstract of this exact paper from Semantic Scholar."""
     try:
-        clean_title = _clean_title_for_search(title)
-        encoded_query = urllib.parse.quote(clean_title)
-        url = f"https://api.semanticscholar.org/graph/v1/paper/search?query={encoded_query}&limit=2&fields=title,abstract"
-        req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
-        with urllib.request.urlopen(req, timeout=6.0) as resp:
-            data = json.loads(resp.read().decode('utf-8'))
-            papers = data.get('data', [])
-            for paper in papers:
-                abstract = paper.get('abstract')
-                if abstract and len(abstract.strip()) > 30:
-                    return abstract.strip()
+        encoded_query = urllib.parse.quote(_clean_title_for_search(title))
+        data = _get_json('https://api.semanticscholar.org/graph/v1/paper/search'
+                         f'?query={encoded_query}&limit=2&fields=title,abstract,year')
+        for paper in data.get('data', []):
+            if not _same_paper(title, year, paper.get('title'), paper.get('year')):
+                continue
+            abstract = paper.get('abstract')
+            if abstract and len(abstract.strip()) > 30:
+                return abstract.strip()
     except Exception as exc:
         _log.debug('Semantic Scholar fetch failed for %r: %s', title[:40], exc)
     return None
@@ -164,7 +194,8 @@ def get_or_fetch_abstract(
     db_key: str,
     title: str,
     publication_id: int | None = None,
-    doi: str | None = None
+    doi: str | None = None,
+    year: int | None = None
 ) -> str | None:
     """Retrieve an abstract from cache, or fetch it online and cache it immediately."""
     cached = get_cached_abstract(db_key=db_key, publication_id=publication_id)
@@ -172,13 +203,13 @@ def get_or_fetch_abstract(
         return cached
 
     # Try OpenAlex first
-    abstract = fetch_from_openalex(title, doi)
-    source = 'openalex'
+    abstract = fetch_from_openalex(title, doi, year)
+    source = 'openalex-title'
 
     # Fallback to Semantic Scholar
     if not abstract:
-        abstract = fetch_from_semantic_scholar(title)
-        source = 'semanticscholar'
+        abstract = fetch_from_semantic_scholar(title, year)
+        source = 'semanticscholar-title'
 
     if abstract:
         save_cached_abstract(
@@ -223,7 +254,8 @@ def get_or_fetch_abstracts_batch(papers: list[dict[str, Any]], max_workers: int 
                 db_key=k,
                 title=item.get('title', ''),
                 publication_id=item.get('publication_id'),
-                doi=item.get('doi')
+                doi=item.get('doi'),
+                year=item.get('year')
             )
             return k, abs_text
 

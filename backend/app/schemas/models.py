@@ -429,7 +429,8 @@ class AssistantQueryResponse(BaseModel):
 class AssistantExportRequest(BaseModel):
     query: str | None = None
     publication_ids: list[int] | None = None
-    limit: int = 150
+    # Each exported paper can cost one lookup at an outside service.
+    limit: int = Field(150, ge=1, le=500)
     format: Literal['xlsx', 'csv'] = 'xlsx'
 
 

@@ -5,6 +5,8 @@ They need no database download, model or network.
 import json
 import os
 import unittest
+import urllib.error
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -14,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.main import app
 from backend.app.routes.assistant import _missing_data_answer
-from backend.app.services import agentic_rag, assistant_tools
+from backend.app.services import abstract_service, agentic_rag, assistant_tools
 from backend.app.services.agentic_rag import execute_safe_sql
 from backend.app.services.year_filters import parse_year_filter, strip_year_filter
 
@@ -206,6 +208,49 @@ class TopicKeywords(unittest.TestCase):
                 found = assistant_tools.title_classification('special')[0].row
         self.assertEqual(found['publication_count'], 2)
         self.assertEqual([row['publication_id'] for row in found['sample_publications']], [0, 2])
+
+
+class Abstracts(unittest.TestCase):
+    """The lookup services return similar papers, so an unchecked first result can be another paper."""
+    def setUp(self):
+        self.temp = TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.temp.cleanup)
+        for change in (patch.object(abstract_service, 'CACHE_DB_PATH', Path(self.temp.name) / 'cache.sqlite'),
+                       patch.object(abstract_service, '_paused_until', {})):
+            change.start()
+            self.addCleanup(change.stop)
+
+    def reply(self, *works):
+        text = 'This abstract is long enough to be accepted by the service'
+        words = {word: [n] for n, word in enumerate(text.split())}
+        body = json.dumps({'results': [dict(title=title, publication_year=year, abstract_inverted_index=words)
+                                       for title, year in works]}).encode()
+        return patch.object(abstract_service.urllib.request, 'urlopen', side_effect=lambda *a, **k: BytesIO(body))
+
+    def test_only_the_same_paper_is_accepted(self):
+        for found, year, accepted in (('Trust Labels: a Study', 2024, True), ('Trust <i>Labels</i> - A study.', 2023, True),
+                                      ('Trust Labels in Practice', 2024, False), ('Trust labels: a study', 2009, False)):
+            with self.subTest(found=found, year=year), self.reply((found, year)):
+                self.assertEqual(bool(abstract_service.fetch_from_openalex('Trust Labels: A Study.', year=2024)), accepted)
+
+    def test_abstracts_saved_without_a_check_are_not_shown(self):
+        abstract_service.save_cached_abstract('old', 'T', 'Text of another paper', source='openalex')
+        self.assertIsNone(abstract_service.get_cached_abstract(db_key='old'))
+        abstract_service.save_cached_abstract('old', 'T', 'Right text')
+        self.assertEqual(abstract_service.get_cached_abstract(db_key='old'), 'Right text')
+
+    def test_lookups_stop_when_a_service_is_over_quota(self):
+        refused = urllib.error.HTTPError('u', 429, 'Too many', {'Retry-After': '900'}, None)
+        papers = [dict(db_key=str(n), title=f'Paper number {n}', year=2020) for n in range(20)]
+        with patch.object(abstract_service.urllib.request, 'urlopen', side_effect=refused) as calls:
+            self.assertEqual(abstract_service.get_or_fetch_abstracts_batch(papers, max_workers=1), {})
+        self.assertEqual(calls.call_count, 2)  # one per service
+
+    def test_export_size_is_limited(self):
+        client = TestClient(app)
+        for path in ('export-catalog', 'export-csv', 'export-excel'):
+            self.assertEqual(client.get(f'/api/assistant/{path}?query=graphs&limit=501').status_code, 422)
+        self.assertEqual(client.post('/api/assistant/export-catalog', json={'publication_ids': [1], 'limit': 501}).status_code, 422)
 
 
 class AnswerContext(unittest.TestCase):

@@ -90,7 +90,7 @@ def main():
             continue
 
         abstract = None
-        source = 'openalex'
+        source = 'openalex-title'
 
         # 1. Try OpenAlex by title
         if title:
@@ -99,16 +99,17 @@ def main():
         # 2. Try arXiv lookup if applicable
         if not abstract:
             abstract = fetch_arxiv_by_dblp_key(db_key)
+            source = 'paper-id'
 
         # 3. Try Semantic Scholar by S2 ID
         if not abstract and s2_id:
             abstract = fetch_s2_by_id(s2_id)
-            source = 'semanticscholar'
+            source = 'paper-id'
 
         # 4. Try Semantic Scholar by title search
         if not abstract and title:
             abstract = fetch_from_semantic_scholar(title)
-            source = 'semanticscholar'
+            source = 'semanticscholar-title'
 
         if abstract:
             save_cached_abstract(

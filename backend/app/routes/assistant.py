@@ -7,7 +7,7 @@ import time
 from collections import OrderedDict
 from threading import RLock
 from uuid import uuid4
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 from ..schemas.models import AssistantQueryRequest, AssistantQueryResponse, AssistantExportRequest
 from ..services import assistant_tools as tools
@@ -1019,12 +1019,12 @@ def export_papers_excel_post(req: AssistantExportRequest):
 
 
 @router.get("/export-excel")
-def export_papers_excel_get(query: str = "", limit: int = 150, format: str = "xlsx"):
+def export_papers_excel_get(query: str = "", limit: int = Query(150, ge=1, le=500), format: str = "xlsx"):
     return _build_catalog_for_request(query, None, limit, export_format=format)
 
 
 @router.get("/export-csv")
-def export_papers_csv_get(query: str = "", limit: int = 150):
+def export_papers_csv_get(query: str = "", limit: int = Query(150, ge=1, le=500)):
     return _build_catalog_for_request(query, None, limit, export_format="csv")
 
 
@@ -1034,6 +1034,6 @@ def export_papers_catalog_post(req: AssistantExportRequest):
 
 
 @router.get("/export-catalog")
-def export_papers_catalog_get(query: str = "", limit: int = 150, format: str = "xlsx"):
+def export_papers_catalog_get(query: str = "", limit: int = Query(150, ge=1, le=500), format: str = "xlsx"):
     return _build_catalog_for_request(query, None, limit, export_format=format)
 
