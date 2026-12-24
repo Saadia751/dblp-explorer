@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.main import app
 from backend.app.routes.assistant import _missing_data_answer
-from backend.app.services import agentic_rag
+from backend.app.services import agentic_rag, assistant_tools
 from backend.app.services.agentic_rag import execute_safe_sql
 from backend.app.services.year_filters import parse_year_filter, strip_year_filter
 
@@ -188,6 +188,24 @@ class YearLimits(unittest.TestCase):
              patch.object(agentic_rag, '_fast_search_titles', return_value=found):
             rows = agentic_rag._title_candidates('graphs', {'year_from': 2020, 'year_to': None})
         self.assertEqual([row['publication_id'] for row in rows], [1])
+
+
+class TopicKeywords(unittest.TestCase):
+    def test_keywords_are_literal_text(self):
+        titles = ['Modern C++ Design', 'Plain C design', 'Learning at 100% recall', 'Learning at 1000 recall', None, ' ']
+        with TemporaryDirectory() as folder:
+            database = Path(folder) / 'topics.duckdb'
+            with duckdb.connect(str(database)) as db:
+                db.execute('CREATE TABLE topics(topic_id BIGINT, topic_name VARCHAR)')
+                db.execute("INSERT INTO topics VALUES (1, 'Special')")
+                db.execute('CREATE TABLE topic_keywords(topic_id BIGINT, keyword VARCHAR)')
+                db.execute("INSERT INTO topic_keywords VALUES (1, 'C++'), (1, '100% r')")
+                db.execute('CREATE TABLE publications(publication_id BIGINT, title VARCHAR, year INT, db_key VARCHAR, type VARCHAR, venue_id BIGINT)')
+                db.executemany("INSERT INTO publications VALUES (?, ?, 2020, 'k', 'article', 1)", list(enumerate(titles)))
+            with patch.dict(os.environ, {'DBLP_DB_PATH': str(database)}):
+                found = assistant_tools.title_classification('special')[0].row
+        self.assertEqual(found['publication_count'], 2)
+        self.assertEqual([row['publication_id'] for row in found['sample_publications']], [0, 2])
 
 
 class AnswerContext(unittest.TestCase):

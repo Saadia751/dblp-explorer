@@ -12,6 +12,7 @@ import logging
 import json
 import os
 from pathlib import Path
+import re
 from threading import BoundedSemaphore, Timer
 import time
 from typing import Any, Literal
@@ -473,9 +474,9 @@ def title_classification(topic_name: str, year_from: int | None = None,
                     'year_to_inclusive': year_to}))
             continue
         require_fields('publications', {'publication_id', 'title', 'year', 'db_key', 'type', 'venue_id'})
-        title_predicate = ' OR '.join('position(lower(?) in lower(p.title)) > 0' for _ in terms)
-        conditions = ['p.title IS NOT NULL', 'length(trim(p.title))>0', f'({title_predicate})']
-        params: list[Any] = list(terms)
+        # One pattern reads each title once. A condition per keyword took longer than the time limit.
+        conditions = ['regexp_matches(lower(p.title), ?)']
+        params: list[Any] = ['|'.join(re.sub(r'([^\w\s])', r'\\\1', term.lower()) for term in terms)]
         filters: dict[str, Any] = {
             'classification_label': TITLE_CLASSIFICATION_LABEL,
             'topic_id': int(topic['topic_id']), 'matched_keywords': terms,
