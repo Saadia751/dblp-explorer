@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -30,16 +29,15 @@ import duckdb
 import httpx2
 from openai import OpenAI
 
-from ..database import get_connection, DB_PATH
+from ..database import get_connection
 from ..schemas.models import (
     AssistantQueryResponse,
     AssistantSource,
     AssistantCalculation,
-    AssistantClaim,
 )
 from .title_retrieval import search_titles, TitleIndexUnavailable
 from .year_filters import parse_year_filter, strip_year_filter, year_where_clause
-from .abstract_service import get_or_fetch_abstract, get_cached_abstract
+from .abstract_service import get_cached_abstract
 
 logger = logging.getLogger(__name__)
 
