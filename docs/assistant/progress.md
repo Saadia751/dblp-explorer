@@ -185,22 +185,22 @@ needs hybrid evaluation.
 | --- | --- |
 | `backend/app/routes/assistant.py` | Deterministic request routing, validated answers, hashed versioned answer cache, and timing-only diagnostics. |
 | `backend/app/services/local_query_interpreter.py` | Lazy local Phi-3 intent/slot fallback, strict plan validation, and serialized inference. |
-| `scripts/benchmark_local_query_interpreter.py`, `reports/assistant/local-query-interpreter-v1.json` | Fixed 20-case intent/slot evaluation and local runtime measurements. |
+| `scripts/benchmarks/benchmark_local_query_interpreter.py`, `reports/assistant/local-query-interpreter-v1.json` | Fixed 20-case intent/slot evaluation and local runtime measurements. |
 | `backend/app/services/assistant_tools.py` | Bounded read-only SQL forms for counts, author/venue rankings, trends, comparisons, exact lookup, collaborator rankings, pair coauthorship, and title classification. |
 | `backend/app/services/assistant_claim_validation.py` | Structured claim/source/calculation and local dashboard-link validation for controlled responses. |
 | `backend/app/schemas/models.py` | Bound question size, reject history/extra input, and define structured answer, source, calculation, and status fields. |
 | `backend/app/services/evidence_contract.py` | Explicit approved fields/calculations, classification label, and default-deny exclusions. |
 | `backend/tests/test_trusted_boundary.py` | Contract, generated-evidence exclusion, request limits, independent counts, source links, comparisons, coauthorship, claim validation, and cache privacy tests. |
 | `dashboard/src/pages/Assistant.tsx`, `dashboard/src/assistant.css`, `dashboard/src/api.ts`, `dashboard/src/App.tsx` | Assistant question form, structured answer/source/provenance display, API typing, and a new navigation route. |
-| `scripts/setup_local_explanation_model.py`, `scripts/benchmark_local_explanation_model.py`, `scripts/requirements-local-inference.txt` | One-time local candidate setup and isolated grounding/performance benchmark; candidate is not integrated. |
+| `scripts/benchmarks/setup_local_explanation_model.py`, `scripts/benchmarks/benchmark_local_explanation_model.py`, `scripts/requirements-local-inference.txt` | One-time local candidate setup and isolated grounding/performance benchmark; candidate is not integrated. |
 | `backend/tests/test_title_repair.py` | Candidate source/ID safety and XML recovery tests. |
 | `backend/tests/test_api.py`, `test_final_intelligence.py`, `test_strategic_intelligence.py` | Replace obsolete assistant tests that expected fabricated responses; retain other dashboard tests. |
-| `scripts/audit_trusted_data.py`, `audit_xml_title_fidelity.py` | Repeatable read-only provenance and extraction audits. |
-| `scripts/prepare_title_repair_candidate.py`, `verify_title_repair_candidate.py` | Build and independently verify a separate title-only candidate; no activation command. |
+| `scripts/title_repair/audit_trusted_data.py`, `audit_xml_title_fidelity.py` | Repeatable read-only provenance and extraction audits. |
+| `scripts/title_repair/prepare_title_repair_candidate.py`, `verify_title_repair_candidate.py` | Build and independently verify a separate title-only candidate; no activation command. |
 | `backend/app/services/title_retrieval.py` | Version-checked local ONNX/Faiss/FTS retrieval; DuckDB revalidates every result ID. |
-| `scripts/evaluate_assistant_title_retrieval.py`, `reports/assistant/connected-title-retrieval-v1.json` | Development recall, latency, memory, and assistant-route smoke measurements. |
-| `scripts/setup_retrieval_benchmark.py`, `requirements-retrieval-benchmark.txt` | Isolated local retrieval dependencies and pinned model setup. |
-| `scripts/benchmark_retrieval.py`, `benchmark_keyword_scale.py` | Offline embedding/vector/keyword feasibility and scale checks. |
+| `scripts/benchmarks/evaluate_assistant_title_retrieval.py`, `reports/assistant/connected-title-retrieval-v1.json` | Development recall, latency, memory, and assistant-route smoke measurements. |
+| `scripts/benchmarks/setup_retrieval_benchmark.py`, `requirements-retrieval-benchmark.txt` | Isolated local retrieval dependencies and pinned model setup. |
+| `scripts/benchmarks/benchmark_retrieval.py`, `benchmark_keyword_scale.py` | Offline embedding/vector/keyword feasibility and scale checks. |
 | `docs/assistant/*.md`, `retrieval-probes-v1.json`, `evaluation-plan-v1.json` | Contract, review reports, development probes, and proposed release cases. |
 | `reports/assistant/*.json` | Actual audit, validation, timing, and resource observations. |
 | `database/active-source-v2.json` | Canonical database fingerprint and approved source record. |

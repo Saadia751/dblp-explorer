@@ -154,7 +154,7 @@ A separate full-corpus evaluation used 12 development probes. It reported 4.4 ms
 | Qwen `qwen/qwen3.8-27b`, DBLP | Live retrieval and synthesis | Not measured | 3.15-9.58 seconds in smoke run | Two prompts; no correctness score or repeated trials |
 | Qwen2.5-Coder:7B fallback | Same dispatcher after online error | Not measured | Not measured | Ollama unavailable during the restricted-network run |
 
-On October 6, `scripts/run_benchmark.py` completed two prompts through Groq. Each prompt ran once in streaming mode and once synchronously; neither triggered a fallback.
+On October 6, `scripts/benchmarks/run_benchmark.py` completed two prompts through Groq. Each prompt ran once in streaming mode and once synchronously; neither triggered a fallback.
 
 | Prompt | Streaming total | First content | Synchronous total | Sources |
 | :--- | ---: | ---: | ---: | ---: |

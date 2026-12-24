@@ -120,9 +120,9 @@ SHA-256 values. All benchmark inference runs offline.
 
 ```powershell
 venv/Scripts/python.exe -m pip install --index-url https://pypi.org/simple --target .work/rag-benchmark/packages -r scripts/requirements-retrieval-benchmark.txt
-venv/Scripts/python.exe scripts/setup_retrieval_benchmark.py
-venv/Scripts/python.exe scripts/benchmark_retrieval.py --db database/dblp.duckdb
-venv/Scripts/python.exe scripts/benchmark_keyword_scale.py
+venv/Scripts/python.exe scripts/benchmarks/setup_retrieval_benchmark.py
+venv/Scripts/python.exe scripts/benchmarks/benchmark_retrieval.py --db database/dblp.duckdb
+venv/Scripts/python.exe scripts/benchmarks/benchmark_keyword_scale.py
 ```
 
 The keyword scaling script refuses to overwrite earlier experiment files. Preserve

@@ -18,6 +18,7 @@ import sys
 from time import perf_counter
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts/benchmarks'))
 sys.path.insert(0,str(ROOT/'.work/rag-benchmark/packages'))
 os.environ['HF_HUB_OFFLINE']='1'
 os.environ['HF_HUB_DISABLE_TELEMETRY']='1'

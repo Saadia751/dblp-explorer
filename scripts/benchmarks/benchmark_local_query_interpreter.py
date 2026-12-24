@@ -11,7 +11,7 @@ from pathlib import Path
 from statistics import mean
 from time import perf_counter
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / '.work/query-interpreter/packages'))
 import onnxruntime_genai as og
 

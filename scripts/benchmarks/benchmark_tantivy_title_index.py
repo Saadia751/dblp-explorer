@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import mean
 from time import perf_counter
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 STOP_WORDS = {'a', 'an', 'and', 'are', 'for', 'from', 'in', 'of', 'on', 'or',
               'papers', 'paper', 'research', 'the', 'to', 'with', 'about'}
 

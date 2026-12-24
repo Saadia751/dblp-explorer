@@ -2,7 +2,7 @@
 import argparse,json,math,re,sqlite3,sys
 from pathlib import Path
 from time import perf_counter
-ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'.work/rag-benchmark/packages'))
+ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT/'.work/rag-benchmark/packages'))
 import duckdb,faiss,numpy as np
 from benchmark_retrieval import Encoder,stats,file_sha256
 
