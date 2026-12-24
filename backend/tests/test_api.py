@@ -216,6 +216,18 @@ class IntelligenceAPI(TestCase):
             with self.subTest(question=question):
                 self.assertNotEqual(self.ask(question)['status'], 'answered')
 
+    def test_paper_count_of_a_venue(self):
+        for question in ('How many papers did New Venue publish?', 'How many papers in New Venue?',
+                         'How many papers were published in New Venue?', 'How many papers does New Venue have?'):
+            with self.subTest(question=question):
+                answer = self.ask(question)
+                self.assertEqual(answer['status'], 'answered')
+                self.assertTrue(answer['answer'].startswith('New Venue has 4 distinct DBLP publications.'), answer['answer'])
+                self.assertEqual(answer['sources'][0]['kind'], 'venue')
+        self.assertIn(f'New Venue has 1 distinct DBLP publications in {self.end}.', self.ask(f'How many papers in New Venue in {self.end}?')['answer'])
+        self.assertIn('New Researcher has 4 distinct', self.ask('How many papers did New Researcher publish?')['answer'])
+        self.assertEqual(self.ask('How many papers did Nobody Known publish?')['status'], 'not_found')
+
     def test_assistant_counts_papers_in_one_year(self):
         answer = self.ask('How many papers did New Researcher publish in 2020?')
         self.assertEqual(answer['status'], 'answered')

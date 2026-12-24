@@ -213,6 +213,17 @@ def _resolve(kind: str, name: str) -> tuple[list[tools.Evidence], AssistantQuery
     return found, None
 
 
+def _paper_count_answer(kind: str, found: tools.Evidence, year_from: int | None, year_to: int | None) -> AssistantQueryResponse:
+    evidence = tools.publication_count(kind, int(found.row[f'{kind}_id']), year_from, year_to)
+    interval = ''
+    if year_from is not None or year_to is not None:
+        interval = f" in {year_from}" if year_from == year_to else f" in {year_from if year_from is not None else 'all years'}–{year_to if year_to is not None else 'all years'}"
+    text = f"{found.row['name']} has {int(evidence.row['publication_count'])} distinct DBLP publications{interval}."
+    if kind == 'author':
+        text += ' Author names may group homonyms.'
+    return _answer('answered', text, sources=[_source(found)], calculations=[_calculation(evidence)])
+
+
 def _execute_interpreted_plan(plan: dict) -> AssistantQueryResponse | None:
     """Run only a validated local intent through existing bounded DBLP tools."""
     intent, slots = plan['intent'], plan['slots']
@@ -235,17 +246,7 @@ def _execute_interpreted_plan(plan: dict) -> AssistantQueryResponse | None:
         entity, error = _resolve(kind, slots[kind])
         if error:
             return error
-        key = f'{kind}_id'
-        evidence = tools.publication_count(kind, int(entity[0].row[key]), year_from, year_to)
-        count = int(evidence.row['publication_count'])
-        if kind == 'author':
-            interval = ''
-            if year_from is not None or year_to is not None:
-                interval = f" in {year_from}" if year_from == year_to else f" in {year_from if year_from is not None else 'all years'}–{year_to if year_to is not None else 'all years'}"
-            text = f"{entity[0].row['name']} has {count} distinct DBLP publications{interval}. Author names may group homonyms."
-        else:
-            text = f"{entity[0].row['name']} has {count} distinct DBLP publications."
-        return _answer('answered', text, sources=[_source(entity[0])], calculations=[_calculation(evidence)])
+        return _paper_count_answer(kind, entity[0], year_from, year_to)
     if intent == 'corpus_publication_count':
         evidence = tools.corpus_count()
         return _answer('answered',
@@ -703,17 +704,15 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             author_match = None
         if author_match:
             name = author_match.group(1).strip().strip('“”\"\'')
-            found, error = _resolve('author', name)
-            if error:
-                return error
-            source = _source(found[0])
-            evidence = tools.publication_count('author', int(found[0].row['author_id']), year_from, year_to)
-            count = int(evidence.row['publication_count'])
-            interval = ''
-            if year_from is not None or year_to is not None:
-                interval = f" in {year_from}" if year_from == year_to else f" in {year_from if year_from is not None else 'all years'}–{year_to if year_to is not None else 'all years'}"
-            return _answer('answered', f"{source['title']} has {count} distinct DBLP publications{interval}. Author names may group homonyms.",
-                           sources=[source], calculations=[_calculation(evidence)])
+            # "How many papers in VLDB" names a place, and "did VLDB publish" can mean a venue too.
+            place = re.sub(r'^(?:(?:are|were)\s+(?:there\s+|published\s+)?)?(?:in|at)\s+', '', name, flags=re.I)
+            kind = 'author' if place == name else 'venue'
+            found, error = _resolve(kind, place)
+            if error and error.status == 'not_found' and kind == 'author':
+                venues, venue_error = _resolve('venue', name)
+                if venues:
+                    kind, found, error = 'venue', venues, venue_error
+            return error or _paper_count_answer(kind, found[0], year_from, year_to)
 
         venue_match = re.search(r'\b(?:how many (?:papers|publications) (?:are )?(?:in|at) |venue\s*:\s*|find venue\s+|look up venue\s+)(.+?)' + _YEAR_PHRASE + r'[?!.]*$', q, re.I)
         if venue_match:
@@ -721,11 +720,7 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             found, error = _resolve('venue', name)
             if error:
                 return error
-            source = _source(found[0])
-            evidence = tools.publication_count('venue', int(found[0].row['venue_id']), year_from, year_to)
-            count = int(evidence.row['publication_count'])
-            return _answer('answered', f"{source['title']} has {count} distinct DBLP publications.",
-                           sources=[source], calculations=[_calculation(evidence)])
+            return _paper_count_answer('venue', found[0], year_from, year_to)
 
         if re.search(r'\bhow many\b.*\b(?:publications|papers)\b.*\b(?:dataset|dblp|database|corpus|stored)\b|\b(?:total|count)\s+(?:of\s+)?(?:all\s+)?(?:dblp\s+)?(?:publications|papers)\b', lower):
             evidence = tools.corpus_count()

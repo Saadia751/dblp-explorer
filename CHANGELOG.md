@@ -34,6 +34,7 @@ First release.
 - Betweenness centrality was twice as high as it should be.
 - Titles containing markup were cut short.
 - The assistant page stayed empty when no model was available.
+- Questions such as "How many papers did VLDB publish?" looked for a person and found nothing.
 
 ### Security
 
