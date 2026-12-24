@@ -10,6 +10,7 @@ _PATTERNS = (
     ('before', re.compile(rf'\b(?:before|prior\s+to|earlier\s+than)\s+({_YEAR})\b', re.I)),
     ('after', re.compile(rf'\b(?:after|later\s+than)\s+({_YEAR})\b', re.I)),
     ('since', re.compile(rf'\b(?:since|starting\s+in|from)\s+({_YEAR})\b', re.I)),
+    ('in', re.compile(rf'\b(?:in|during)\s+({_YEAR})\b', re.I)),
 )
 
 
@@ -25,6 +26,8 @@ def parse_year_filter(text: str) -> tuple[dict[str, int | str] | None, re.Match[
             year_from, year_to = None, int(match.group(1)) - 1
         elif kind == 'after':
             year_from, year_to = int(match.group(1)) + 1, None
+        elif kind == 'in':
+            year_from = year_to = int(match.group(1))
         else:
             year_from, year_to = int(match.group(1)), None
         return {

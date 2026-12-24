@@ -24,7 +24,7 @@ from .title_retrieval import TitleIndexUnavailable, search_titles
 from .assistant_query_planner import compile_plan
 
 EntityKind = Literal['author', 'venue']
-MAX_RESULT_ROWS = 60
+MAX_RESULT_ROWS = 150  # one row a year since 1936 must fit
 QUERY_TIMEOUT_SECONDS = 9.5
 _QUERY_SLOTS = BoundedSemaphore(2)
 _REPAIRED_CANDIDATE_BYTES = 3_395_301_376
@@ -260,14 +260,26 @@ def author_ranking(limit: int = 10, year_from: int | None = None,
     return Evidence('ranking', {'authors': rows}, description, filters)
 
 
-def publication_trend(year_from: int | None = None,
-                      year_to: int | None = None) -> Evidence:
+def publication_trend(year_from: int | None = None, year_to: int | None = None,
+                      kind: Literal['author', 'venue'] | None = None, entity_id: int | None = None) -> Evidence:
+    """Papers per stored year, of everything or of one author or venue."""
     if year_from is not None and year_to is not None and year_from > year_to:
         raise ValueError('The starting year must not exceed the ending year')
     require_fields('publications', {'publication_id', 'year'})
     conditions = ['year IS NOT NULL']
     params: list[Any] = []
     filters: dict[str, Any] = {'null_years': 'excluded'}
+    if kind == 'author':
+        require_fields('publication_authors', {'publication_id', 'author_id'})
+        conditions.append('publication_id IN (SELECT publication_id FROM publication_authors WHERE author_id = ?)')
+    elif kind == 'venue':
+        require_fields('publications', {'venue_id'})
+        conditions.append('venue_id = ?')
+    scope = conditions[1:]
+    if kind:
+        params.append(entity_id)
+        filters[f'{kind}_id'] = entity_id
+    scope_params = tuple(params)
     if year_from is not None:
         conditions.append('year >= ?'); params.append(year_from)
         filters['year_from_inclusive'] = year_from
@@ -277,8 +289,9 @@ def publication_trend(year_from: int | None = None,
     rows = _select(
         'SELECT year, count(DISTINCT publication_id) AS publication_count FROM publications '
         'WHERE ' + ' AND '.join(conditions) +
-        ' GROUP BY year ORDER BY year LIMIT 60', tuple(params))
-    null_count = _select('SELECT count(*) AS missing_year_count FROM publications WHERE year IS NULL')[0]
+        ' GROUP BY year ORDER BY year', tuple(params))
+    null_count = _select('SELECT count(*) AS missing_year_count FROM publications WHERE ' +
+                         ' AND '.join(['year IS NULL', *scope]), scope_params)[0]
     filters['missing_year_count'] = null_count['missing_year_count']
     return Evidence('trend', {'years': rows},
                     'COUNT(DISTINCT publication_id) grouped by stored year; null years excluded', filters)

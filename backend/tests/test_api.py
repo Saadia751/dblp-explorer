@@ -192,6 +192,36 @@ class IntelligenceAPI(TestCase):
         self.assertEqual(empty['edges'], [])
         self.assertEqual(len(empty['nodes']), 1)
 
+    def ask(self, question):
+        return self.client.post('/api/assistant/query', json={'query': question}).json()
+
+    def test_assistant_trend_is_about_the_named_venue_or_author(self):
+        everything = self.ask('Papers per year')
+        self.assertEqual(everything['status'], 'answered')
+        for name, kind in (('Test Journal', 'venue'), ('New Researcher', 'author')):
+            with self.subTest(name=name):
+                answer = self.ask(f'Show the publication trend for {name}')
+                self.assertEqual(answer['status'], 'answered')
+                self.assertIn(name, answer['answer'])
+                self.assertNotEqual(answer['answer'].split('\n')[1:], everything['answer'].split('\n')[1:])
+                self.assertEqual([s['kind'] for s in answer['sources']], [kind])
+        self.assertEqual(self.ask('Papers per year in Atlantis')['status'], 'not_found')
+
+    def test_assistant_does_not_drop_a_condition_from_a_ranking(self):
+        for question in ('Top authors', 'Which authors have the most papers?', 'Top 10 venues by publications', 'Which venues have the most papers?',
+                         'Please show me the top researchers from 2015 to 2017'):
+            with self.subTest(question=question):
+                self.assertEqual(self.ask(question)['status'], 'answered')
+        for question in ('Top authors in graph neural networks', 'Who are the top authors at Test Journal?', 'Top venues for vision'):
+            with self.subTest(question=question):
+                self.assertNotEqual(self.ask(question)['status'], 'answered')
+
+    def test_assistant_counts_papers_in_one_year(self):
+        answer = self.ask('How many papers did New Researcher publish in 2020?')
+        self.assertEqual(answer['status'], 'answered')
+        self.assertEqual(answer['calculations'][0]['filters']['year_from_inclusive'], 2020)
+        self.assertEqual(answer['calculations'][0]['filters']['year_to_inclusive'], 2020)
+
     def test_graph_links_coauthors_with_each_other(self):
         with duckdb.connect(str(self.path)) as db:
             db.execute('INSERT INTO author_collaboration VALUES (2,3,1)')

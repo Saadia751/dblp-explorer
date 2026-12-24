@@ -129,6 +129,26 @@ def _year_bounds(question: str) -> tuple[int | None, int | None]:
     return year_filter.get('year_from'), year_filter.get('year_to')
 
 
+_YEAR_PHRASE = (r'(?:\s+(?:(?:from|between)\s+(?:19|20)\d{2}\s+(?:to|and|through)|in|during|since|before|after)'
+                r'\s+(?:19|20)\d{2})?')
+# Words that say how to rank or count, not which papers. Anything else in a question is a condition.
+_GENERAL_WORDS = frozenset(
+    'a all an and are at by can count database dataset dblp descending did do does find for get give had has have highest i in is '
+    'journal journals largest list me most number of on order overall paper papers per please prolific publication '
+    'publications publish published publishes publishing rank ranked ranking researcher researchers author authors '
+    'show tell the their there these top total venue venues volume was were what which who whose with written wrote '
+    'year years you'.split())
+
+
+def _has_other_condition(question: str) -> bool:
+    """True when a ranking question names something the plain ranking would silently ignore."""
+    _, match = parse_year_filter(question)
+    if match:
+        question = question[:match.start()] + ' ' + question[match.end():]
+    return any(word not in _GENERAL_WORDS and not (word.isdigit() and len(word) < 4)
+               for word in re.findall(r'\w+', question.lower()))
+
+
 _CITATION_QUESTION = re.compile(
     r"\b(?:cited|cites|citing|citations|h-?index|hirsch|impact factor|citation (?:counts?|numbers?|totals?|rates?|rank\w*))\b")
 _AFFILIATION_QUESTION = re.compile(
@@ -429,7 +449,8 @@ def _execute_query_uncached(req: AssistantQueryRequest):
                        'The requested year range is invalid; the starting year must not exceed the ending year.',
                        code='invalid_year_range')
     try:
-        if re.search(r'\b(?:top|rank(?:ing|ed)?|most)\b.*\b(?:venues?|journals?)\b|\bvenues?\s+(?:with|by)\s+most\s+(?:papers|publications)', lower):
+        general = not _has_other_condition(q)
+        if general and re.search(r'\b(?:top|rank(?:ing|ed)?|most)\b.*\b(?:venues?|journals?)\b|\b(?:venues?|journals?)\b.*\bmost\s+(?:papers|publications)', lower):
             evidence = tools.venue_ranking(10, year_from, year_to)
             rows = evidence.row['venues']
             if not rows:
@@ -440,7 +461,7 @@ def _execute_query_uncached(req: AssistantQueryRequest):
                            sources=[_source(tools.Evidence('venue', row)) for row in rows],
                            calculations=[_calculation(evidence)])
 
-        if re.search(r'\b(?:top|rank(?:ing|ed)?|most prolific)\b.*\b(?:authors?|researchers?)\b|\b(?:authors?|researchers?)\s+(?:with|by)\s+most\s+(?:papers|publications)', lower):
+        if general and re.search(r'\b(?:top|rank(?:ing|ed)?|most prolific)\b.*\b(?:authors?|researchers?)\b|\b(?:(?:authors?|researchers?)\b.*|who\s+(?:has|have)\s+(?:the\s+)?)\bmost\s+(?:papers|publications)', lower):
             evidence = tools.author_ranking(10, year_from, year_to)
             rows = evidence.row['authors']
             if not rows:
@@ -452,12 +473,28 @@ def _execute_query_uncached(req: AssistantQueryRequest):
                            calculations=[_calculation(evidence)])
 
         if re.search(r'\b(?:publication|publishing|paper)\s+trend|\bpublications?\s+per\s+year|\bpapers?\s+per\s+year', lower):
-            evidence = tools.publication_trend(year_from, year_to)
+            subject = None
+            subject_match = re.search(r'\b(?:trend|per\s+year)s?\s+(?:for|of|in|at|by)\s+(?!(?:19|20)\d{2}\b)(.+?)' + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
+            if subject_match and _has_other_condition(subject_match.group(1)):
+                name = subject_match.group(1).strip().strip('“”"\'')
+                kind = 'venue' if tools.resolve_entity('venue', name) else 'author'
+                found, error = _resolve(kind, name)
+                if error:
+                    return error
+                subject = found[0]
+            elif not general:
+                return _answer('outside_scope',
+                               'A trend can be shown for all of DBLP, or for one venue or author, as in “publication trend for VLDB”.',
+                               code='trend_subject_not_understood')
+            evidence = (tools.publication_trend(year_from, year_to, kind, int(subject.row[f'{kind}_id'])) if subject
+                        else tools.publication_trend(year_from, year_to))
             rows = evidence.row['years']
             if not rows:
                 return _answer('insufficient_evidence', 'No dated publication records match those filters.', code='empty_result')
             lines = [f"{row['year']}: {row['publication_count']}" for row in rows]
-            return _answer('answered', 'DBLP publication counts by stored year (records without a year are excluded):\n' + '\n'.join(lines),
+            label = f"DBLP publication counts of {subject.row['name']} by stored year" if subject else 'DBLP publication counts by stored year'
+            return _answer('answered', label + ' (records without a year are excluded):\n' + '\n'.join(lines),
+                           sources=[_source(subject)] if subject else None,
                            calculations=[_calculation(evidence)])
 
         topic_match = re.search(r'\btitle[- ]based project classification\s*(?:for\s+)?(?:topic\s+)?[:=]?\s*[\"“]?(.+?)[\"”]?[?!.]*$', q, re.I)
@@ -652,8 +689,7 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             r'find author\s+|look up author\s+)(.+?)'
             r'(?:\s+(?:(?:have|has)(?:\s+(?:published|written|authored))?|'
             r'published|publish(?:es|ed)?|write|writes|wrote|written|authored))?'
-            r'(?:\s+(?:from|between)\s+(?:19|20)\d{2}\s+'
-            r'(?:to|and|through)\s+(?:19|20)\d{2})?[?!.]*\s*$', author_question, re.I)
+            + _YEAR_PHRASE + r'[?!.]*\s*$', author_question, re.I)
         if not author_match:
             author_match = re.search(
                 r'^\s*(?:(?:what\s+is|what\x27s)\s+|(?:show|give\s+me)\s+)'
@@ -679,7 +715,7 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             return _answer('answered', f"{source['title']} has {count} distinct DBLP publications{interval}. Author names may group homonyms.",
                            sources=[source], calculations=[_calculation(evidence)])
 
-        venue_match = re.search(r'\b(?:how many (?:papers|publications) (?:are )?(?:in|at) |venue\s*:\s*|find venue\s+|look up venue\s+)(.+?)(?:\s+(?:from|between)\s+(?:19|20)\d{2}\s+(?:to|and|through)\s+(?:19|20)\d{2})?[?!.]*$', q, re.I)
+        venue_match = re.search(r'\b(?:how many (?:papers|publications) (?:are )?(?:in|at) |venue\s*:\s*|find venue\s+|look up venue\s+)(.+?)' + _YEAR_PHRASE + r'[?!.]*$', q, re.I)
         if venue_match:
             name = venue_match.group(1).strip().strip('“”\"\'')
             found, error = _resolve('venue', name)
