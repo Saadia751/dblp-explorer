@@ -1,182 +1,201 @@
-# RAG Progress Report: DBLP Research Intelligence vs. Scientific Abstract RAG
+# RAG Progress Report: DBLP Research Intelligence and RAGScholar
 
 **Status:** Active  
-**Author:** DBLP Research Intelligence Team  
-**Last Updated:** October 6, 2026  
-**Reference Benchmark:** DBLP-QA (Neekhra, Nilles, & Schenkel, SCOLIA '26)
+**Updated:** October 10, 2026  
+**Reference benchmark:** [DBLP-QA](https://ceur-ws.org/Vol-4187/short-06.pdf) (Neekhra, Nilles, & Schenkel, SCOLIA '26)
 
----
+## Current status
 
-## 1. Executive Summary & Purpose
+- **Keyword search changed:** SQLite FTS5 was the previous engine. Tantivy now handles keyword search; FTS5 remains as a fallback.
+- **What improved:** On 12 paired development queries, both engines found the target in the top eight 11 times. Tantivy cut average full retrieval time from 1,273 ms to 753 ms, about 41% faster.
+- **50-question check:** Tantivy produced the same target rank as the saved FTS5 run on all 50 DBLP-QA questions. Recall@1, @3, @5 and MRR@3 are unchanged.
+- **Year filters added:** Title retrieval now treats “before,” “after,” “between,” and “from … to …” as publication-year filters. DuckDB applies the filter before the final results are selected.
+- **Remaining limit:** These results measure retrieval for one benchmark set. They do not establish answer quality or performance on other query sets.
 
-This report compares the project’s metadata-centered assistant with RAGScholar, a paper-content system that retrieves abstracts. The systems answer different kinds of questions: our system is built for DBLP record discovery and relational analysis, while RAGScholar’s abstract corpus can support questions about paper content.
+**Next evaluation:** Review a larger, user-checked set that includes title-only and abstract-dependent questions.
 
-The project now uses Groq Cloud with `qwen/qwen3.8-27b` as the primary model for agentic planning and answer synthesis when credentials are configured. Failed cloud calls fall back to Ollama’s local `qwen2.5-coder:7b`. A two-prompt smoke benchmark completed through both streaming and synchronous paths on October 6. It records latency and successful responses, not answer quality or ROUGE-L.
+## 1. What the systems answer
 
-This update keeps the original RAGScholar comparison, corrects older claims that no longer match the implementation, and separates retrieval measurements from generation measurements.
+**DBLP Research Intelligence** searches publication records. It supports bibliographic discovery and questions about authors, venues, topics, counts, rankings, and supported relationships.
 
----
+**RAGScholar** searches paper abstracts. That evidence helps answer questions about a paper's methods, definitions, or findings, including details missing from the title.
 
-## 2. Definitions & Approach Overviews
+These systems use different evidence, so the results below are not a controlled comparison of identical indexes or answer models.
 
-### A. RAGScholar (Abstract-Reading Scientific RAG)
-* **Definition:** A document-grounded RAG system designed to answer scientific questions using publication abstracts.
-* **Architecture reported by the paper:**
-  * **Knowledge Base:** About 4.6 million computer science abstracts enriched from DBLP records using Semantic Scholar.
-  * **Retriever:** Apache Lucene BM25 over titles, abstracts, authors, and venues, with the paper reporting `k1=1.2` and `b=2.0`.
-  * **Context Formulation:** Top-k concatenated documents (`Top-k-CD`), with k values including 3 and 5.
-  * **Generator:** The paper evaluates instruction-tuned models including Mistral-7B, Phi-4, TinyLlama-1.1B, and FLAN-T5.
-* **Primary Objective:** Answer questions about paper definitions, methods, and findings, such as “What is CtRL-Sim?” or “Why is differential diagnosis difficult for physicians?”
+## 2. How DBLP title search works
 
-### B. DBLP Research Intelligence (Our System — Agentic Relational RAG)
-* **Definition:** A schema-aware assistant that combines relational queries with title-level hybrid retrieval over DBLP bibliographic records.
-* **Architecture:**
-  * **Knowledge Base:** Canonical DuckDB database (`database/dblp.duckdb`) containing approximately 8.7 million publication records, with author, venue, topic, and other project-derived analytical tables.
-  * **Title Retriever:** Local sidecar (`database/indexes/dblp-title-v2`) combining 384-dimensional MiniLM embeddings in Faiss HNSW with SQLite FTS5 over 8,738,331 titles. Retrieved IDs are validated against DuckDB.
-  * **Planner and Generator:** Groq Cloud using configured model `qwen/qwen3.8-27b` is primary when credentials are present. On call failure, the dispatcher falls back to Ollama `qwen2.5-coder:7b`. Structured questions execute through validated query plans; discovery questions use title retrieval.
-  * **Abstract Enrichment:** A separate SQLite cache can store abstracts retrieved from OpenAlex and Semantic Scholar. Chat searches check for cached abstracts; catalog export fetches missing abstracts. The project does not have an indexed abstract corpus.
-* **Primary Objective:** Support bibliographic discovery, author and venue questions, counts, rankings, and other relational analysis. Abstract-dependent responses rely on abstracts available in the cache.
+1. **Semantic search:** MiniLM turns each title into a 384-number vector. Faiss HNSW finds nearby vectors without comparing every query to all 8.7 million titles. The vectors use 8-bit scalar quantization to save storage.
+2. **Keyword search:** Tantivy searches an inverted index of all 8,738,331 titles and ranks matches with BM25. It runs locally. The earlier SQLite FTS5 index remains available as a fallback.
+3. **Combine and check:** Reciprocal-rank fusion (RRF) combines the semantic and keyword ranks. A title can rank well from either search; a title found by both can receive a boost. When the question includes a year range, retrieval searches a wider candidate pool and DuckDB filters by stored publication year before choosing the final results. DuckDB validates every returned record.
 
-### C. Legacy Bounded Interpreter (Offline Fallback)
-* **Definition:** A local intent classifier and bounded executor for supported queries when the agentic route cannot complete.
-* **Architecture:** Fixed intent patterns and a local Phi-3 Mini model map questions to predefined slots, then deterministic database tools execute the supported operation. This path covers fewer questions than the main agentic route.
+The title index can find similar wording and exact terms. It cannot retrieve methods or findings that a title never mentions.
 
-### D. Why These Models and Retrieval Components
+## 3. Why these models and techniques fit this project
 
-**Primary model: Groq `qwen/qwen3.8-27b`.** The project uses a hosted 27B model for planning and synthesis so those generation steps do not depend on laptop CPU inference. The October 6 smoke run confirms the configured model completes the current assistant path in 3.15-9.58 seconds across two prompts and two request modes. That is an operational check, not evidence that this model is more accurate than Mistral, Phi, or other hosted models. The repository has no same-prompt, same-evidence quality comparison that would justify calling it the best model.
+These choices match the project's main constraints: millions of records, title-only retrieval for most papers, local operation, and a need to answer both exact-term and paraphrased queries. They are practical design choices, not proof that these tools are best for every collection.
 
-**Fallback model: Ollama `qwen2.5-coder:7b`.** This is the configured local alternative when a Groq request fails, preserving an offline route without requiring another hosted provider. Its trade-off is local hardware dependence and likely slower generation. The fallback was not available in the October 6 restricted-network run, so this report does not claim a successful live fallback benchmark. The legacy Phi-3 Mini interpreter remains a smaller, intent-limited option; it does not replace the general answer generator.
+### Search and data tools
 
-**Semantic retrieval: MiniLM embeddings with Faiss HNSW.** Titles are embedded locally into 384-dimensional vectors. HNSW searches an approximate-neighbor graph instead of calculating similarity against every one of 8.7 million titles for each query; the index uses 8-bit scalar quantization to reduce vector storage. This makes broad topical and paraphrase discovery practical on a local sidecar, with an explicit recall-versus-resource trade-off. It retrieves by title meaning, not by methods or findings absent from the title.
-
-**Lexical retrieval: SQLite FTS5.** A full-text inverted index can match literal terms, acronyms, names, and technical phrases that an embedding model may rank poorly. It runs locally beside the vector index and does not require a separate search service. The assistant combines the semantic and lexical ranked lists with reciprocal-rank fusion (RRF), which rewards items appearing in both lists without requiring their raw scores to share a scale. Candidate lists are bounded before canonical DuckDB validation.
-
-The two retrievers were selected to cover different query shapes over a title-only corpus: semantic similarity for wording variation and lexical matching for exact vocabulary. The 12 development probes show 100% paraphrase target hit@10 for semantic search, 83.3% for keyword search, and 91.7% for the fused hybrid. On this small set, hybrid did not beat semantic search alone, so the probe results support feasibility but do not establish a measured quality gain from fusion. The lexical timing in that probe harness also averaged about 4.21 seconds (p95 6.61 seconds); this is a warning to profile and optimize the lexical path, not proof of production latency.
-
----
-
-## 3. Key Differences Between Approaches
-
-| Dimension | RAGScholar (Paper) | DBLP Research Intelligence (Our Project) |
+| Choice | Why it fits this project | What common alternatives would change |
 | :--- | :--- | :--- |
-| **Data Scope** | Paper metadata enriched with an indexed abstract corpus | Approximately 8.7M bibliographic records and project-derived relational data |
-| **Abstract Availability** | Abstracts are a core retrieval source | DBLP records contain metadata; optional abstracts live in a separate cache |
-| **Retrieval Mechanism** | Lucene BM25 over titles and abstracts | DuckDB query plans for structured questions; Faiss HNSW + SQLite FTS5 over titles for discovery |
-| **Query Flexibility** | Document retrieval and synthesis | Relational analytics plus bounded title discovery |
-| **Generation Path** | Models and settings reported by the paper | Groq `qwen/qwen3.8-27b` primary; local Ollama `qwen2.5-coder:7b` fallback |
-| **Response Contract** | Text answer with source-attributed paper IDs | Answer, DBLP source records, and calculation provenance |
+| **MiniLM embeddings** | A compact model creates vectors locally, making meaning-based search practical over millions of short titles without sending queries to an embedding service. | A larger embedding model may represent meaning better, but uses more compute and storage. Exact keyword search is cheaper but often misses paraphrases. No larger-model comparison has been run here. |
+| **Faiss HNSW with 8-bit vectors** | HNSW searches a graph of likely neighbors instead of checking all 8.7 million vectors for every query. 8-bit scalar quantization reduces vector storage. Faiss keeps this index local. | Exact scanning can return the true nearest neighbors but must examine every vector. A managed vector service could move index hosting elsewhere, but would add a service and data dependency. Approximate search and quantization can miss or reorder matches; recall needs continued measurement. |
+| **Tantivy with BM25** | An inverted index is suited to literal terms, names, acronyms, and phrases. Tantivy runs locally and the paired 12-query probe showed the same hit@8 as FTS5 with faster measured retrieval. | SQLite FTS5 is simpler and remains a fallback, but was slower in that paired probe. A hosted search service could add richer operations, but requires service setup and may send data outside the local project. The small probe does not prove broad quality gains. |
+| **Hybrid search with reciprocal-rank fusion (RRF)** | Semantic and keyword search cover different query styles. RRF combines their ranks, so their scores do not need to use the same numeric scale. | Choosing only one retriever leaves some query styles uncovered. Combining raw similarity and BM25 scores requires careful score calibration. On the 12 probes, fusion did not outperform semantic search alone, so its added value is coverage across query types rather than a proven score increase. |
+| **DuckDB as canonical data store** | The project asks many analytical questions across publication, author, venue, and related tables. DuckDB supports local SQL analysis, while the retrieval indexes only propose candidates. | A hosted or multi-user database may fit concurrent, always-on workloads better, but adds operational setup. A search index alone is not a substitute for relational queries and counts. The project validates retrieved records against DuckDB to keep it as the source of truth. |
 
----
+### Answer models
 
-## 4. Where Each Approach Is Better
+- **MiniLM is for finding titles, not writing answers.** Its compact local embeddings keep semantic retrieval self-contained. A larger model could be evaluated if measured retrieval quality justifies its extra compute and index cost.
+- **Groq-hosted Qwen is the configured primary answer writer.** It avoids requiring large-model inference hardware on the project machine. The smoke run confirms the route responds, but it does not establish that its answers are more accurate than local or other hosted models.
+- **Ollama Qwen2.5-Coder:7B is the configured local fallback.** It can run without a cloud inference request when local hardware and the model are available. The project has no successful live fallback measurement yet, and it has not been compared on identical questions and evidence with the Groq route.
+- **Phi-3 Mini is retained for a narrower legacy task.** It selects from predefined query intents, while deterministic tools execute the database operations. This limits what the model can request compared with free-form SQL generation, but does not replace the newer general assistant path.
+- **RAGScholar models are reference results, not project selections.** The paper's Mistral-7B, Phi-4, TinyLlama-1.1B, and FLAN-T5 results provide context for an abstract-based system. Its corpus includes abstracts; this project's main index contains titles, so the scores are not a direct model bake-off.
 
-```
-                        ┌────────────────────────────────────────────────────────┐
-                        │              Scholarly Information Space                │
-                        └───────────────────────────┬────────────────────────────┘
-                                                    │
-                 ┌──────────────────────────────────┴──────────────────────────────────┐
-                 ▼                                                                     ▼
-   [ Scientific Content & Findings ]                                   [ Bibliometrics & Ecosystem Analytics ]
-   - "What is CtRL-Sim?"                                               - "Who are the top authors in GNNs?"
-   - "How does algorithm X improve speed?"                             - "Compare CMU vs Berkeley AI citations"
-   - "Explain why differential diagnosis is hard"                      - "What was Hinton's publication output in 2021?"
-                 │                                                                     │
-                 ▼                                                                     ▼
-  RAGScholar has the abstract evidence                                  DBLP system queries relational records
-```
+**Evidence limit:** The retrieval choices have small paired probes and a 50-question benchmark. There is no controlled, same-evidence comparison of answer models, no large held-out query set, and no broad latency or resource study across alternative systems.
 
-### Where RAGScholar Has an Advantage
-1. **Paper-content questions:** Abstract retrieval can support questions about methods, definitions, and reported findings when those details do not appear in a title.
-2. **Abstract-level matching:** Queries may match terms that occur in abstract text but not in the paper title.
-3. **Cross-paper content synthesis:** Retrieved abstracts provide direct source material for comparing papers.
+## 4. Keyword engine change and measured result
 
-### Where DBLP Research Intelligence Has an Advantage
-1. **Relational analytics:** DBLP tables support counts, rankings, and filters across millions of records.
-2. **Entity relationships:** The project can answer supported questions involving authors, venues, topics, and citation or collaboration data.
-3. **Metadata breadth:** DBLP coverage includes records that may not have abstracts, including books and proceedings.
-4. **Database provenance:** Structured responses can include the matched records and calculation details.
+### What changed
 
-These strengths are complementary. Our title index cannot match RAGScholar’s abstract search for abstract-only concepts, and the available benchmark figures do not compare the same corpus or generation path.
+| Before | Now |
+| :--- | :--- |
+| SQLite FTS5 handled keyword title search. | Tantivy handles keyword title search. |
+| FTS5 returned ranked title matches but could take hundreds of milliseconds per query. | Tantivy uses a local BM25 inverted index. FTS5 stays available as a fallback. |
 
----
+### What Tantivy added
 
-## 5. Empirical Benchmark Comparison (DBLP-QA Test)
+The paired comparison ran both engines over the same 12 queries and the same full retrieval path: Faiss, keyword search, rank fusion, and DuckDB validation.
 
-The repository contains a 50-question DBLP-QA retrieval result and paper-reported RAGScholar figures. The figures below compare retrieval outcomes on the benchmark, but they should not be read as a controlled comparison of identical indexes: RAGScholar searches titles and abstracts, while this project’s DBLP index searches titles.
+| Measure | SQLite FTS5 | Tantivy | Change |
+| :--- | ---: | ---: | :--- |
+| Target hit@8 | 11/12 (91.7%) | 11/12 (91.7%) | Same result on this probe set |
+| Mean keyword stage | 577 ms | 7 ms | About 79x faster |
+| Mean full retrieval | 1,273 ms | 753 ms | About 41% faster |
+| P95 full retrieval | 1,750 ms | 875 ms | About 50% faster |
 
-### A. Retrieval Evaluation (RQ1)
+The Tantivy index covers all 8,738,331 titles, uses about 309 MB, and took about 27 seconds to build in the benchmark. Since FTS5 remains available, Tantivy adds storage instead of removing the old SQLite index.
 
-| Metric | RAGScholar (Lucene BM25, paper-reported) | DBLP Hybrid Title Index (repository result) | Interpretation |
-| :--- | :--- | :--- | :--- |
-| **Indexed Content** | Titles and abstracts | Titles only | Abstract-only query terms are unavailable to our index |
-| **Recall@1** | **0.8800** (44 / 50) | **0.1800** (9 / 50) | The benchmark includes many content questions |
-| **Recall@3** | **1.0000** (50 / 50) | **0.2000** (10 / 50) | Different evidence coverage limits direct comparison |
-| **Recall@5** | Not reported | **0.2200** (11 / 50) | Repository artifact reports title-index result |
-| **MRR@3** | **0.9300** | **0.1867** | Paper-reported and repository-reported values |
-| **Latency** | Server-grade, paper setup | Varies by query and run | Do not compare the prior approximate latency note as a controlled measurement |
+**Limit:** These 12 probes show a speed improvement, not a general quality gain. The queries are not held out or user-reviewed. Per-query results are in [`reports/assistant/keyword-engine-ab-v1.json`](assistant/keyword-engine-ab-v1.json); the Tantivy-only run is in [`reports/assistant/tantivy-connected-retrieval-v1.json`](assistant/tantivy-connected-retrieval-v1.json).
 
-The repository’s detailed result is [`reports/dblp_qa_retrieval_results.json`](dblp_qa_retrieval_results.json). For example, a Time Warp question targets “Corolla partitioning for distributed logic simulation of VLSI circuits”; the terms asked about do not appear in that title. An abstract index can retrieve evidence that a title-only index cannot see.
+## 5. Models and fallback paths
 
-The current full-corpus title-index evaluation is a separate 12-probe development set in [`reports/assistant/full-retrieval-evaluation-v2.json`](assistant/full-retrieval-evaluation-v2.json). Its hybrid paraphrase target hit rate is 91.7% at rank 10. The probes are not held out or user-reviewed and do not replace the DBLP-QA evaluation. In the evaluation script, Faiss lookup averaged 4.4 ms (search stage only; encoding and ID mapping excluded), while the SQLite FTS5 query averaged 4.21 seconds with a 6.61-second p95. The FTS5 timing is a material bottleneck in that probe run and should be optimized before making a latency claim for hybrid retrieval.
+### Model guide: what each one does
 
-### B. Generation Quality (RQ2 & RQ4)
+| Model | How it works | Purpose in this project |
+| :--- | :--- | :--- |
+| **MiniLM** | A small transformer turns a title into a 384-number vector. Titles with related wording tend to have nearby vectors. | Finds papers by topic or paraphrase in the DBLP title index. It does not write answers. |
+| **Qwen `qwen/qwen3.8-27b`** | A large language model reads the question and the supplied search results, then generates a response. It runs through Groq Cloud. | Main answer writer for the DBLP assistant, when cloud credentials are available. |
+| **Qwen2.5-Coder:7B** | A smaller Qwen language model that generates text from the question and supplied context. It runs locally through Ollama. | Local fallback answer writer when a Groq request fails. It has not yet had a successful benchmark run in this project. |
+| **Phi-3 Mini** | A compact language model classifies a request into a limited set of known intents. | Legacy offline route: helps select a predefined query type; deterministic database code runs the query. It is not the general answer writer. |
+| **Mistral-7B** | A 7-billion-parameter language model that generates an answer from its input text. | One of the answer models evaluated in the RAGScholar paper. |
+| **Phi-4** | A language model that generates an answer from its input text. | Evaluated by the RAGScholar paper with retrieved abstracts and without retrieval context. |
+| **TinyLlama-1.1B** | A compact language model with about 1.1 billion parameters. | One of the answer models evaluated in the RAGScholar paper. |
+| **FLAN-T5** | A text-to-text model tuned to follow instructions; it produces output text from input text. | One of the answer models evaluated in the RAGScholar paper. |
 
-| Model & Setting | Context Strategy | ROUGE-L F1 | Latency / Call | Evidence status |
-| :--- | :--- | :--- | :--- | :--- |
-| **Mistral-7B (RAGScholar paper)** | Top-5 concatenated abstracts | **0.3400** | GPU in paper setup | Paper-reported |
-| **Mistral-7B (RAGScholar paper)** | No-context baseline | **0.2100** | GPU in paper setup | Paper-reported |
-| **Phi-4 (RAGScholar paper)** | Top-3 concatenated abstracts | **0.3700** | GPU in paper setup | Paper-reported |
-| **Phi-4 (RAGScholar paper)** | No-context baseline | **0.1000** | GPU in paper setup | Paper-reported |
-| **Qwen `qwen/qwen3.8-27b` (ours)** | Live assistant retrieval and synthesis | Not measured | 3.15–9.58 s in smoke run | Two prompts; no correctness score or repeated trials |
-| **Qwen2.5-Coder:7B (local fallback)** | Same RAG dispatcher after online failure | Not measured in successful run | Not measured | Ollama was unavailable during the restricted-network run |
+Faiss, Tantivy, SQLite FTS5, DuckDB, and BM25 are search or database tools, not language models. They find, rank, or validate records; they do not generate answers.
 
-On October 6, 2026, `scripts/run_benchmark.py` completed two prompts using the configured Groq model. Each prompt ran once through streaming and once synchronously. The successful run had no fallback warning.
+### Answer generation
 
-| Prompt | Streaming total | Time to first content | Synchronous total | Sources |
+- **Primary:** Groq Cloud with `qwen/qwen3.8-27b`, when credentials are configured. The October 6 smoke run completed in 3.15-9.58 seconds across two prompts and two request modes. This checks that the route operates; it does not measure answer accuracy.
+- **Fallback:** Ollama `qwen2.5-coder:7b` after a Groq call fails. It depends on local hardware and may run more slowly. Ollama was unavailable during the October 6 restricted-network run, so there is no successful live fallback measurement.
+- **Legacy offline route:** Phi-3 Mini maps a limited set of intents to predefined query slots. Deterministic database tools execute those requests. It is not a general answer generator.
+
+The repository has no same-prompt, same-evidence quality comparison between Groq and other models. Earlier report versions claimed a local ROUGE-L score of 0.4648 and projected a cloud score; checked-in artifacts do not verify either number for the current route.
+
+### RAGScholar models
+
+The paper evaluates Mistral-7B, Phi-4, TinyLlama-1.1B, and FLAN-T5. Its generator receives the top-ranked abstracts, with context settings including 3 or 5 documents.
+
+## 6. System comparison
+
+| Area | RAGScholar | DBLP Research Intelligence |
+| :--- | :--- | :--- |
+| **Collection** | About 4.6 million computer science abstracts enriched from DBLP using Semantic Scholar | About 8.7 million bibliographic records and project-derived tables |
+| **Search** | Lucene BM25 over titles, abstracts, authors, and venues; paper reports `k1=1.2`, `b=2.0` | DuckDB plans for structured questions; Faiss HNSW and Tantivy over titles for discovery |
+| **Abstracts** | Indexed and central to retrieval | Optional abstracts in a separate SQLite cache; no indexed abstract collection |
+| **Best for** | Paper methods, definitions, findings, and cross-paper content comparison | Relational analysis, author and venue questions, counts, rankings, and title discovery |
+| **Answer models** | Models and settings reported by the paper | Groq `qwen/qwen3.8-27b`; local Ollama `qwen2.5-coder:7b` fallback |
+| **Response evidence** | Answer with source-attributed paper IDs | Answer, DBLP source records, and calculation provenance |
+
+DBLP's broader metadata includes books and proceedings that may lack abstracts. Its title index cannot find a concept that appears only in an abstract.
+
+## 7. Retrieval benchmark results
+
+### DBLP-QA: saved 50-question baseline
+
+The table compares RAGScholar paper figures with the saved DBLP FTS5 baseline and the new Tantivy run. RAGScholar searches titles and abstracts; DBLP searches titles only.
+
+| Metric | RAGScholar, paper | DBLP FTS5 baseline | DBLP Tantivy run |
+| :--- | ---: | ---: | ---: |
+| Indexed content | Titles and abstracts | Titles only | Titles only |
+| Recall@1 | 0.8800 (44/50) | 0.1800 (9/50) | 0.1800 (9/50) |
+| Recall@3 | 1.0000 (50/50) | 0.2000 (10/50) | 0.2000 (10/50) |
+| Recall@5 | Not reported | 0.2200 (11/50) | 0.2200 (11/50) |
+| MRR@3 | 0.9300 | 0.1867 | 0.1867 |
+| MRR@5 | Not reported | 0.1917 | 0.1917 |
+
+The saved FTS5 results are in [`reports/dblp_qa_retrieval_results.json`](dblp_qa_retrieval_results.json); Tantivy results are in [`reports/assistant/dblp-qa-tantivy-v1.json`](assistant/dblp-qa-tantivy-v1.json). Tantivy returned the same target rank as FTS5 for all 50 questions. One Time Warp question targets "Corolla partitioning for distributed logic simulation of VLSI circuits." The question's terms do not appear in the title, so an abstract search can find evidence the DBLP title index cannot.
+
+The saved FTS5 run averaged 1,733 ms per query, with a 3,046 ms p95. The Tantivy run averaged 802 ms, with a 1,016 ms p95. These timings come from separate runs, so treat them as directional rather than as a controlled latency comparison. The target ranks, however, match exactly across all 50 questions.
+
+### Earlier retrieval probes
+
+A separate full-corpus evaluation used 12 development probes. It reported 4.4 ms average for the Faiss search stage only and 4.21 seconds average for SQLite FTS5, with a 6.61-second p95. That harness differs from the paired A/B run, so its FTS5 timing is not directly comparable. The earlier evaluation is in [`reports/assistant/full-retrieval-evaluation-v2.json`](assistant/full-retrieval-evaluation-v2.json).
+
+## 8. Answer-generation benchmark results
+
+| Model and setting | Context | ROUGE-L F1 | Latency | Evidence status |
+| :--- | :--- | ---: | :--- | :--- |
+| Mistral-7B, RAGScholar | Top 5 joined abstracts | 0.3400 | GPU in paper setup | Paper-reported |
+| Mistral-7B, RAGScholar | No context | 0.2100 | GPU in paper setup | Paper-reported |
+| Phi-4, RAGScholar | Top 3 joined abstracts | 0.3700 | GPU in paper setup | Paper-reported |
+| Phi-4, RAGScholar | No context | 0.1000 | GPU in paper setup | Paper-reported |
+| Qwen `qwen/qwen3.8-27b`, DBLP | Live retrieval and synthesis | Not measured | 3.15-9.58 seconds in smoke run | Two prompts; no correctness score or repeated trials |
+| Qwen2.5-Coder:7B fallback | Same dispatcher after online error | Not measured | Not measured | Ollama unavailable during the restricted-network run |
+
+On October 6, `scripts/benchmarks/run_benchmark.py` completed two prompts through Groq. Each prompt ran once in streaming mode and once synchronously; neither triggered a fallback.
+
+| Prompt | Streaming total | First content | Synchronous total | Sources |
 | :--- | ---: | ---: | ---: | ---: |
-| “list all papers related to prediciting student burnout” | 9.58 s | 4.96 s | 3.15 s | 26 |
-| “What is CtRL-Sim?” | 5.44 s | 5.22 s | 4.26 s | 8 |
+| "list all papers related to prediciting student burnout" | 9.58 s | 4.96 s | 3.15 s | 26 |
+| "What is CtRL-Sim?" | 5.44 s | 5.22 s | 4.26 s | 8 |
 
-This is a smoke benchmark, not a quality comparison. It has two prompts, no repeated trials, and no ROUGE-L or correctness scoring. The CtRL-Sim answer may have used cached abstract evidence; the harness did not record which sources carried abstracts. An earlier restricted-network run could not reach Groq or Ollama and ended with synthesis errors, so the fallback requires Ollama to be running locally with the configured model.
+The run had two prompts and no repeated trials or answer-quality scoring. The CtRL-Sim response may have used cached abstract evidence; the benchmark did not record which sources had abstracts. An earlier restricted-network run could not reach Groq or Ollama and ended with synthesis errors. A live fallback measurement requires Ollama to run locally with the configured model.
 
-Earlier copies of this report claimed a local ROUGE-L score of 0.4648 and projected a cloud score from it. The checked-in artifacts do not establish those as results for the current route or configured Groq model, so they are not included as verified results here.
+## 9. Implementation progress
 
----
+### Completed milestones 1-5
 
-## 6. Implementation Progress Tracker
+1. **Relational core:** DuckDB contains about 8.7 million publications and related author, venue, and analytical data.
+2. **Title index:** Built Faiss HNSW and SQLite FTS5 indexes for 8.73 million titles. The runtime checks the index against the canonical database fingerprint.
+3. **Agentic queries:** Added structured query planning, guarded database execution, hybrid title search, and source/provenance responses.
+4. **DBLP-QA evaluation:** Added a 50-question retrieval harness and saved per-question results.
+5. **Retrieval baseline:** Recorded title-search metrics beside RAGScholar paper figures and documented the difference in data scope.
 
-### Completed Milestones
-- [x] **Milestone 1 — Relational Core:** Canonical DuckDB database holds approximately 8.7M publication records and associated author, venue, and analytical data.
-- [x] **Milestone 2 — Title Indexing:** Built a full 8.73M-title sidecar with Faiss HNSW embeddings and SQLite FTS5; the runtime validates the index against the canonical database fingerprint.
-- [x] **Milestone 3 — Agentic Query and Retrieval:** Added structured query planning, guarded database execution, hybrid title retrieval, and source/provenance responses.
-- [x] **Milestone 4 — DBLP-QA Retrieval Evaluation:** Added the 50-question retrieval harness and saved per-question results.
-- [x] **Milestone 5 — Retrieval Baseline:** Recorded title retrieval metrics alongside paper-reported RAGScholar results, with the data-scope difference documented above.
+### Completed milestones 6-11
 
-### Completed Milestones (Continued)
-- [x] **Milestone 6 — Abstract Enrichment Cache:** Added a SQLite cache populated on demand from OpenAlex, with Semantic Scholar as a fallback. Successful results are reused for later requests and exports.
-- [x] **Milestone 7 — Cached Abstract Grounding:** Topic discovery can attach cached abstracts for up to the first three candidates to answer synthesis. Chat search does not fetch missing abstracts; catalog export performs the on-demand fetch.
-- [x] **Milestone 8 — Streaming Assistant:** Added server-sent event streaming for status, sources, and answer content. The current benchmark records first-content and total response times for two prompts.
-- [x] **Milestone 9 — All-Papers Discovery and Catalog Export:** Added all-papers intent handling and Excel/CSV export with authors, venues, years, DBLP links, and abstract lookup. Current chat and export paths are capped at 150 records by default.
-- [x] **Milestone 10 — Primary Cloud Model with Local Fallback (2026-10-06):** Configured Groq Cloud with `qwen/qwen3.8-27b` as the primary model and Ollama `qwen2.5-coder:7b` as fallback. The dispatcher catches online-call failures and tries the local model. Readiness checks allow the main route to run when Groq credentials exist, even if Ollama is not active. A two-prompt smoke benchmark completed through Groq; no ROUGE-L claim is made for this run.
+6. **Abstract cache:** Added a SQLite cache populated on demand from OpenAlex, with Semantic Scholar as a fallback. Successful results are reused in later requests and exports.
+7. **Cached abstract grounding:** Topic discovery can attach cached abstracts for up to the first three candidates during synthesis. Chat search does not fetch missing abstracts; catalog export can fetch them on demand.
+8. **Streaming assistant:** Added server-sent events for status, sources, and answer content. The smoke benchmark records first-content and total times for two prompts.
+9. **All-papers discovery and export:** Added all-papers intent handling and Excel/CSV export with authors, venues, years, DBLP links, and abstract lookup. Chat and export paths default to a 150-record cap.
+10. **Cloud model and local fallback (October 6):** Set Groq `qwen/qwen3.8-27b` as primary and Ollama `qwen2.5-coder:7b` as fallback. The two-prompt smoke run completed through Groq; no ROUGE-L claim is made.
+11. **Tantivy keyword replacement (October 10):** Replaced FTS5 as the active keyword engine with Tantivy; FTS5 remains the fallback. On 12 development probes, both had 91.7% hit@8 and Tantivy cut average full retrieval time by about 41%. On DBLP-QA, both engines produced the same target ranks for all 50 questions and the same recall/MRR scores.
+12. **Publication-year filtering:** Added deterministic `before`, `after`, `between`, `from … to …`, and `since` filters to title retrieval. The filter runs against canonical DuckDB records before top results are selected. Broader quality and latency effects have not been measured yet.
 
----
+## 10. Verified results at a glance
 
-## 7. Verified Empirical Benchmark Summary
+| System and setting | Method | Result | Status |
+| :--- | :--- | :--- | :--- |
+| RAGScholar, SCOLIA '26 paper | Lucene BM25 and paper-evaluated models | Recall@1 0.88; Recall@3 1.00; reported ROUGE-L 0.34-0.37 | Published figures; not rerun here |
+| DBLP title retrieval, DBLP-QA | Faiss HNSW with FTS5 and Tantivy | Both engines: Recall@1 0.18; Recall@3 0.20; Recall@5 0.22; MRR@3 0.1867; identical rank on all 50 questions | Saved FTS5 baseline and new Tantivy run |
+| DBLP keyword engine A/B | Faiss with FTS5 or Tantivy plus DuckDB validation | Both hit 11/12 targets at rank 8; Tantivy mean 753 ms vs. FTS5 1,273 ms | 12 development probes; not held out or user-reviewed |
+| DBLP assistant, Groq | Agentic planner, retrieval, and `qwen/qwen3.8-27b` | 3.15-9.58 seconds across two prompts and two modes; no ROUGE-L | October 6 smoke run |
+| DBLP assistant, Ollama fallback | `qwen2.5-coder:7b` through the same dispatcher | No successful measurement in this pass | Local service unavailable during restricted-network run |
 
-| System / Setting | Architecture | Context Strategy | Retrieval / Generation Result | Grounding Source | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **RAGScholar (SCOLIA '26 paper)** | Lucene BM25 + paper models | Top-k abstracts | Recall@1 0.88; Recall@3 1.00; paper-reported ROUGE-L 0.34–0.37 for listed settings | Indexed abstract corpus | Published comparison values; not rerun here |
-| **DBLP title retrieval, DBLP-QA set** | Faiss HNSW + SQLite FTS5 | Title candidates | Recall@1 0.18; Recall@3 0.20; Recall@5 0.22; MRR@3 0.1867 | DBLP titles | Saved 50-question repository result |
-| **DBLP title retrieval, development probes** | Full-corpus MiniLM/Faiss + SQLite FTS5 | Hybrid title retrieval | 91.7% paraphrase target hit@10 | DBLP titles | 12 development probes, not held out |
-| **DBLP assistant, configured Groq model** | Agentic planner + retrieval + `qwen/qwen3.8-27b` | Live retrieved records; cached abstracts when available | 3.15–9.58 s total across two prompts and two modes; no ROUGE-L | DBLP metadata and optional cached abstracts | October 6 smoke benchmark |
-| **DBLP assistant, local Ollama fallback** | `qwen2.5-coder:7b` | Same dispatcher after online error | No successful fallback measurement in this pass | Depends on retrieved DBLP evidence | Local service was unavailable during restricted-network run |
+## 11. Roadmap
 
----
-
-## 8. Strategic Roadmap & Live Features
-
-1. **Relational analytics:** Continue using DuckDB for supported bibliographic queries, counts, rankings, and entity relationships.
-2. **Abstract enrichment:** Keep fetching abstracts on catalog export and reusing cached abstracts during later topic searches. Track which returned records have abstract evidence.
-3. **All-papers discovery:** The current 150-record cap applies to both chat results and exports. To support larger catalogs, remove the cap in a controlled export path, add batching, and report partial abstract-fetch failures; avoid sending an unbounded publication list inside the chat response.
-4. **Inference evaluation:** Run a larger reviewed prompt set against the same retrieved evidence on Groq and local Ollama. Record model ID, provider path, source IDs, cache coverage, answer correctness, first-content latency, total latency, and errors before making quality or speed comparisons.
+1. **Review retrieval on more queries.** Add user-checked examples, including questions that require abstract content.
+2. **Track abstract coverage.** Record which returned papers have cached abstract evidence.
+3. **Support larger exports.** Add batching, report partial abstract-fetch failures, and avoid unbounded publication lists in chat.
+4. **Evaluate answer quality.** Test Groq and local Ollama on a larger reviewed prompt set using the same retrieved evidence. Record model ID, provider path, source IDs, abstract-cache coverage, correctness, first-content time, total time, and errors.
