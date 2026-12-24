@@ -60,7 +60,7 @@ The last complete year is worked out from the data: a recent year counts as comp
 4. The model writes the answer from the rows. The page shows the query and the records with it.
 5. Without a model, or once its request limit is reached, fixed patterns answer counts, rankings, trends and coauthor questions. A question they do not cover gets a message saying so.
 
-Title search (`title_retrieval.py`) combines keyword search with sentence embeddings. Its index belongs to one exact database file, checked by checksum, so it is not available for other databases.
+Title search (`title_retrieval.py`) combines keyword search with sentence embeddings. Its index belongs to one exact database file, checked by checksum, so other databases, including the sample, use a simpler search: titles that contain every word of the topic, newest first.
 
 Excel and CSV exports of a paper list look up abstracts at OpenAlex and Semantic Scholar by title. Nothing else contacts those services.
 

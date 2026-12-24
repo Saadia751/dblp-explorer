@@ -36,7 +36,7 @@ from ..schemas.models import (
     AssistantSource,
     AssistantCalculation,
 )
-from .title_retrieval import search_titles, TitleIndexUnavailable
+from .title_retrieval import search_title_words, search_titles, TitleIndexUnavailable
 from .year_filters import parse_year_filter, strip_year_filter, year_where_clause
 from .abstract_service import get_cached_abstract
 
@@ -385,6 +385,19 @@ def _find_exact_title_candidates(query_text: str) -> list[dict[str, Any]]:
         return []
 
 
+def _word_matches(search_query: str, year_filter: dict[str, int | str] | None = None) -> list[dict[str, Any]]:
+    """Titles containing every word of the topic, for databases without the title index."""
+    return [{
+        'publication_id': item.publication_id,
+        'db_key': item.db_key,
+        'title': item.title,
+        'year': item.year,
+        'type': item.publication_type,
+        'score': item.retrieval_score,
+        'matched_by': 'title_words',
+    } for item in search_title_words(search_query, limit=8, year_filter=year_filter)]
+
+
 def _title_candidates(search_query: str, year_filter: dict[str, int | str] | None = None) -> list[dict[str, Any]]:
     """Retrieve bounded title candidates, enforcing year filters before top-k selection."""
     search_query = strip_year_filter(search_query)
@@ -397,9 +410,9 @@ def _title_candidates(search_query: str, year_filter: dict[str, int | str] | Non
             keyword = [item for item in _fast_search_titles(search_query, limit=500)
                        if item['year'] is not None
                        and (low is None or item['year'] >= low) and (high is None or item['year'] <= high)]
-            if not keyword:
-                raise
-            return keyword[:8]
+            if keyword:
+                return keyword[:8]
+            return _word_matches(search_query, year_filter)
         return [{
             'publication_id': item.publication_id,
             'db_key': item.db_key,
@@ -419,7 +432,12 @@ def _title_candidates(search_query: str, year_filter: dict[str, int | str] | Non
             seen_ids.add(item['publication_id'])
             candidates.append(item)
     if len(candidates) < 3:
-        for item in search_titles(search_query, limit=8):
+        try:
+            matches = search_titles(search_query, limit=8)
+        except TitleIndexUnavailable:
+            return (candidates + [item for item in _word_matches(search_query)
+                                  if item['publication_id'] not in seen_ids])[:10]
+        for item in matches:
             if item.publication_id not in seen_ids:
                 seen_ids.add(item.publication_id)
                 candidates.append({
@@ -957,11 +975,13 @@ def _run_title_search(evidence: _Evidence, search_query: str) -> None:
     try:
         evidence.rows = _title_candidates(search_query, evidence.year_filter)
         abstracts_grounded = _attach_cached_abstracts(evidence.rows[:3])
+        words_only = any(row.get("matched_by") == "title_words" for row in evidence.rows)
         evidence.calculations.append(
             AssistantCalculation(
-                description="Hybrid semantic and keyword title search with DuckDB publication-year filtering",
+                description=("Titles containing every word of the topic, newest first" if words_only else
+                             "Hybrid semantic and keyword title search with DuckDB publication-year filtering"),
                 filters={"search_query": search_query, "year_filter": evidence.year_filter},
-                database_version="dblp-title-v2",
+                database_version="title-words" if words_only else "dblp-title-v2",
                 result={"candidates_matched": len(evidence.rows), "abstracts_grounded": abstracts_grounded},
             )
         )

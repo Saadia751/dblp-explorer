@@ -20,7 +20,7 @@ from typing import Any, Literal
 from ..database import DB_PATH, get_connection
 from .evidence_contract import (AUTHOR_IDENTITY_NOTE, TITLE_CLASSIFICATION_LABEL,
                                 require_fields, require_repaired_summary_fields)
-from .title_retrieval import TitleIndexUnavailable, search_titles
+from .title_retrieval import TitleIndexUnavailable, search_title_words, search_titles
 from .assistant_query_planner import compile_plan
 
 EntityKind = Literal['author', 'venue']
@@ -361,10 +361,13 @@ def title_search(query_text: str, limit: int = 8,
                  year_filter: dict[str, int | str] | None = None) -> Evidence:
     """Retrieve title-only candidates; the service validates IDs against DuckDB."""
     require_fields('publications', {'publication_id', 'db_key', 'title', 'year', 'type', 'venue_id'})
+    indexed = True
     try:
-        results = search_titles(query_text, limit, year_filter)
-    except TitleIndexUnavailable as exc:
-        raise ToolFailure('The local full-title retrieval service is unavailable') from exc
+        try:
+            results = search_titles(query_text, limit, year_filter)
+        except TitleIndexUnavailable:
+            indexed = False
+            results = search_title_words(query_text, limit, year_filter)
     except Exception as exc:
         raise ToolFailure('The local full-title retrieval service failed') from exc
     rows = [{
@@ -376,6 +379,11 @@ def title_search(query_text: str, limit: int = 8,
         'venue_id': item.venue_id,
         'matched_by': list(item.matched_by),
     } for item in results]
+    if not indexed:
+        return Evidence('title_search', {'matches': rows},
+                        'Titles containing every word of the topic, newest first',
+                        {'query_mode': 'title words', 'year_filter': year_filter,
+                         'returned_limit': min(max(int(limit), 1), 8), 'title_only': True})
     return Evidence(
         'title_search', {'matches': rows},
         'Bounded reciprocal-rank fusion of local semantic and keyword title candidates; every result was reloaded by publication ID from canonical DuckDB',

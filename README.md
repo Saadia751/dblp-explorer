@@ -90,7 +90,7 @@ The API opens the database read-only. [The architecture notes](docs/architecture
 - Topics are matched from words in paper titles. Most papers match none, and some matches are wrong.
 - DBLP tells people with the same name apart by a number, but not always. One entry can mix several people.
 - DBLP adds papers for years after they appear, so the newest years are incomplete. The charts mark them or leave them out.
-- "Papers about ..." questions use a search index that is tied to the author's own database file, so they do not work with the sample or a database you build. The search on the Papers page always works.
+- "Papers about ..." questions search by meaning and keywords only with the author's own database file, because the search index is tied to it. With the sample or a database you build, they find titles that contain every word of the topic.
 - A model can write a wrong query. Check the query shown under the answer.
 - Tested on Windows and, through GitHub Actions, on Ubuntu. Not tested on macOS.
 

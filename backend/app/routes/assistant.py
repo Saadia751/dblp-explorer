@@ -347,7 +347,7 @@ def _execute_interpreted_plan(plan: dict) -> AssistantQueryResponse | None:
         rows = evidence.row['matches']
         if not rows:
             return _answer('insufficient_evidence',
-                           'The title index returned no candidate records for that wording. This does not prove that no related work exists.',
+                           'The title search returned no candidate records for that wording. This does not prove that no related work exists.',
                            calculations=[_calculation(evidence)], code='no_title_candidates')
         text = ('Candidate records retrieved from stored titles (title matches do not establish paper contents):\n' +
                 '\n'.join(f"{i}. {row['title']} ({row['year'] if row['year'] is not None else 'year unavailable'})" for i, row in enumerate(rows, 1)))
@@ -588,7 +588,7 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             if not rows:
                 return _answer(
                     'insufficient_evidence',
-                    'The title index returned no candidate records for that wording. This does not prove that no related work exists.',
+                    'The title search returned no candidate records for that wording. This does not prove that no related work exists.',
                     calculations=[_calculation(evidence)], code='no_title_candidates')
             text = ('Candidate records retrieved from stored titles (title matches do not establish paper contents):\n' +
                     '\n'.join(f"{i}. {row['title']} ({row['year'] if row['year'] is not None else 'year unavailable'})"

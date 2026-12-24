@@ -198,6 +198,38 @@ class YearLimits(unittest.TestCase):
         self.assertEqual([row['publication_id'] for row in rows], [1])
 
 
+class TitleWordSearch(unittest.TestCase):
+    """Databases other than the indexed one, such as the sample, have no title index."""
+
+    def test_topics_are_found_without_the_title_index(self):
+        titles = [('Query Plan Optimization in Practice', 1999), ('Optimizing a query', 2001),
+                  ('Optimization of queries', 2005), ('Subquery plan optimization', 2010),
+                  ('Query optimization, revisited', 2020), (None, 2021)]
+        with TemporaryDirectory() as folder:
+            database = Path(folder) / 'words.duckdb'
+            with duckdb.connect(str(database)) as db:
+                db.execute('CREATE TABLE publications(publication_id BIGINT, title VARCHAR, year INT, db_key VARCHAR, type VARCHAR, venue_id BIGINT)')
+                db.executemany("INSERT INTO publications VALUES (?, ?, ?, 'k', 'article', 1)",
+                               [(n, title, year) for n, (title, year) in enumerate(titles)])
+            missing = agentic_rag.TitleIndexUnavailable
+            with patch.dict(os.environ, {'DBLP_DB_PATH': str(database)}), \
+                 patch.object(assistant_tools, 'search_titles', side_effect=missing), \
+                 patch.object(agentic_rag, 'search_titles', side_effect=missing), \
+                 patch.object(agentic_rag, '_fast_search_titles', return_value=[]):
+                built_in = assistant_tools.title_search('papers about query optimization')
+                recent = assistant_tools.title_search('query optimization', 8, {'year_from': 2000, 'year_to': None})
+                nothing = assistant_tools.title_search("x' OR 1=1 --")
+                model = agentic_rag._title_candidates('query optimization')
+                model_recent = agentic_rag._title_candidates('query optimization', {'year_from': 2000, 'year_to': None})
+        ids = lambda rows: [row['publication_id'] for row in rows]
+        self.assertEqual(ids(built_in.row['matches']), [4, 0])
+        self.assertEqual(built_in.filters['query_mode'], 'title words')
+        self.assertEqual(ids(recent.row['matches']), [4])
+        self.assertEqual(nothing.row['matches'], [])
+        self.assertEqual(ids(model), [4, 0])
+        self.assertEqual(ids(model_recent), [4])
+
+
 class TopicKeywords(unittest.TestCase):
     def test_keywords_are_literal_text(self):
         titles = ['Modern C++ Design', 'Plain C design', 'Learning at 100% recall', 'Learning at 1000 recall', None, ' ']

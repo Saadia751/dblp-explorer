@@ -5,6 +5,7 @@ from the canonical, read-only DuckDB before it leaves this service.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 import hashlib
 import importlib
@@ -20,7 +21,7 @@ from threading import Timer
 from time import perf_counter
 from typing import Any
 
-from ..database import DB_PATH
+from ..database import DB_PATH, get_connection
 from .year_filters import strip_year_filter, year_where_clause
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -350,6 +351,32 @@ def get_full_title_index() -> FullTitleIndex:
 def search_titles(query: str, limit: int = MAX_RESULTS,
                   year_filter: dict[str, int | str] | None = None) -> list[TitleMatch]:
     return get_full_title_index().search(query, limit, year_filter)
+
+
+def search_title_words(query: str, limit: int = MAX_RESULTS,
+                       year_filter: dict[str, int | str] | None = None) -> list[TitleMatch]:
+    """Find titles containing every word of the query, for databases the index does not cover.
+
+    Words match from their start, so "graph" also finds "graphs". Newest titles come first.
+    """
+    terms = _lexical_terms(query)
+    if not terms:
+        return []
+    year_sql, year_params = year_where_clause(year_filter)
+    words_sql = ' AND '.join(["regexp_matches(title, ?, 'i')"] * len(terms))
+    with closing(get_connection()) as db:
+        timer = Timer(MAX_SEARCH_SECONDS, db.interrupt)
+        timer.daemon = True
+        timer.start()
+        try:
+            rows = db.execute(
+                'SELECT publication_id, title, db_key, year, type, venue_id FROM publications '
+                f'WHERE {words_sql}{year_sql} ORDER BY year DESC NULLS LAST, publication_id LIMIT ?',
+                [rf'\b{term}' for term in terms] + year_params + [min(max(int(limit), 1), MAX_RESULTS)],
+            ).fetchall()
+        finally:
+            timer.cancel()
+    return [TitleMatch(*row, retrieval_score=1.0, matched_by=('title_words',)) for row in rows]
 
 
 def close_full_title_index() -> None:
