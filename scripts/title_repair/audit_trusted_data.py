@@ -1,6 +1,6 @@
 """Read-only milestone-1 provenance audit; writes a versioned JSON report only.
 
-Run from the repository root: venv/Scripts/python.exe scripts/audit_trusted_data.py
+Run from the repository root: venv/Scripts/python.exe scripts/title_repair/audit_trusted_data.py
 The XML sample follows the ORIGINAL parser's extraction settings. It also checks
 whether title child nodes were lost. No network, database repair, or model call.
 """
@@ -17,7 +17,7 @@ from time import perf_counter
 import duckdb
 from lxml import etree
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from backend.app.services.evidence_contract import (  # noqa: E402
     CLASSIFICATION_FIELDS, CONTRACT_VERSION, CORE_FIELDS, EXCLUDED_TABLES,

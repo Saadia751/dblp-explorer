@@ -111,11 +111,11 @@ and the review-only state. Reports are:
 - `reports/assistant/candidate-extension-impact-v2.json`
 
 ```powershell
-venv/Scripts/python.exe scripts/verify_extended_candidate.py
+venv/Scripts/python.exe scripts/title_repair/verify_extended_candidate.py
 venv/Scripts/python.exe -m unittest backend.tests.test_candidate_extension
 ```
 
-`scripts/extend_repair_candidate.py` builds into a new output path and refuses to
+`scripts/title_repair/extend_repair_candidate.py` builds into a new output path and refuses to
 overwrite either candidate or the active file. It verifies the input database,
 XML, and DTD fingerprints, applies changes transactionally, and checks both input
 database hashes again after completion. Failed builds remain marked as failed and

@@ -160,7 +160,7 @@ names also need an entity-resolution audit. Never fill in missing text from a mo
 A full structural scan of all 8,738,331 supported XML records found 205,674 titles
 with child nodes, including 8,194 with an empty stored prefix. See
 `reports/assistant/xml-title-fidelity-v1.json`; repeat with
-`venv/Scripts/python.exe scripts/audit_xml_title_fidelity.py`. This measured
+`venv/Scripts/python.exe scripts/title_repair/audit_xml_title_fidelity.py`. This measured
 extraction risk does not count validated repaired titles. The scan took 99.23 seconds.
 
 A reviewed repair would first build a separate candidate corpus from the retained
@@ -202,7 +202,7 @@ measured embedding/index work. No external model API is part of this design.
 From `C:\DBLP_Project`:
 
 ```powershell
-venv/Scripts/python.exe scripts/audit_trusted_data.py
+venv/Scripts/python.exe scripts/title_repair/audit_trusted_data.py
 venv/Scripts/python.exe -m unittest backend.tests.test_trusted_boundary backend.tests.test_api
 cd dashboard
 npm run build

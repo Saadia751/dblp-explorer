@@ -76,11 +76,11 @@ comparison results. `reports/assistant/title-repair-resources-v1.json` records t
 process-memory measurement.
 
 ```powershell
-venv/Scripts/python.exe scripts/verify_title_repair_candidate.py
+venv/Scripts/python.exe scripts/title_repair/verify_title_repair_candidate.py
 venv/Scripts/python.exe -m unittest backend.tests.test_title_repair
 ```
 
-To prepare another candidate, use `scripts/prepare_title_repair_candidate.py` with
+To prepare another candidate, use `scripts/title_repair/prepare_title_repair_candidate.py` with
 a new `--output` path. It refuses to overwrite an existing candidate or the active
 file. It also refuses a source with a pending write-ahead log. External XML
 dependencies and network resources are rejected.

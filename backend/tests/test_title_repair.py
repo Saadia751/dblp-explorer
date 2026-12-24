@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 import duckdb
-from scripts.prepare_title_repair_candidate import prepare, sha256, source_rows, LocalXMLOnly
+from scripts.title_repair.prepare_title_repair_candidate import prepare, sha256, source_rows, LocalXMLOnly
 
 
 class TitleRepair(unittest.TestCase):

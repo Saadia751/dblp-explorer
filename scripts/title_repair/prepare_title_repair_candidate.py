@@ -19,7 +19,7 @@ import duckdb
 from lxml import etree
 import pyarrow as pa
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 TAGS = ("article", "inproceedings", "proceedings", "book", "incollection", "phdthesis", "mastersthesis")
 
 

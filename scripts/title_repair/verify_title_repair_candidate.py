@@ -6,7 +6,7 @@ from time import perf_counter
 import duckdb
 from prepare_title_repair_candidate import sha256
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=Path(__file__).resolve().parents[2]
 
 
 def main():

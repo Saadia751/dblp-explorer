@@ -18,9 +18,9 @@ import duckdb
 from lxml import etree
 import pyarrow as pa
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from scripts.prepare_title_repair_candidate import LocalXMLOnly, TAGS, sha256
+from scripts.title_repair.prepare_title_repair_candidate import LocalXMLOnly, TAGS, sha256
 
 
 def decoded_text(node, entities):

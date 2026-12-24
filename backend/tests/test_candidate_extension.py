@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import duckdb
 
-from scripts.extend_repair_candidate import author_rows, stage_author_changes, rebuild_classifications
+from scripts.title_repair.extend_repair_candidate import author_rows, stage_author_changes, rebuild_classifications
 
 
 class CandidateExtension(unittest.TestCase):
