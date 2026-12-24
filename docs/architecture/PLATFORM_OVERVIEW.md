@@ -99,7 +99,7 @@ The DuckDB database consists of core normalized tables and pre-computed analytic
     - Clicks smoothly route to `/authors/{id}` or `/venues/{id}` without page reloads.
   - Mobile hamburger toggle for smaller viewports.
 - **Sticky Sidebar**:
-  - Sticky vertical flex navigation (`/`, `/trends`, `/authors`, `/venues`, `/network`, `/insights`).
+  - Sticky vertical flex navigation (`/`, `/board`, `/papers`, `/authors`, `/venues`, `/network`, `/topics`, `/data-quality`, `/assistant`).
   - Active route highlighting with directional indicators (`â†—`).
   - Anchored footer note: *"A field guide to computer science research Â· DBLP indexed records"*.
 
@@ -133,19 +133,7 @@ The DuckDB database consists of core normalized tables and pre-computed analytic
 
 ---
 
-### 4.3. Research Trends Page (`/trends`)
-*Route Component: `ResearchTrends.tsx`*
-
-1. **Collaboration Evolution Multi-Metric Chart**:
-   - Tracks the historical rise of team science: average authors per paper over time, alongside the proportion of solo vs. multi-authored works.
-2. **Team Size Distribution Breakdown**:
-   - Categorizes papers into team size tiers: Solo (1 author), Small Team (2â€“3 authors), Medium Team (4â€“5 authors), Large Team (6+ authors).
-3. **Leading Venues Historical Activity**:
-   - Multi-line comparative timeline comparing the annual output of the top 10 computer science venues (e.g., *CoRR*, *IEEE Access*, *Lecture Notes in Computer Science*).
-
----
-
-### 4.4. Researchers Intelligence Suite (`/authors`)
+### 4.3. Researchers Intelligence Suite (`/authors`)
 *Route Component: `Rankings.tsx` (kind="authors")*
 
 A multi-tab intelligence suite with 5 specialized views:
@@ -165,7 +153,7 @@ A multi-tab intelligence suite with 5 specialized views:
 
 ---
 
-### 4.5. Venues Intelligence Suite (`/venues`)
+### 4.4. Venues Intelligence Suite (`/venues`)
 *Route Component: `Rankings.tsx` (kind="venues")*
 
 A multi-tab intelligence suite with 3 specialized views:
@@ -180,7 +168,7 @@ A multi-tab intelligence suite with 3 specialized views:
 
 ---
 
-### 4.6. Macro & Interactive Collaboration Network (`/network`)
+### 4.5. Macro & Interactive Collaboration Network (`/network`)
 *Route Component: `Network.tsx`*
 
 1. **Macro Network Intelligence Strip**:
@@ -209,18 +197,7 @@ A multi-tab intelligence suite with 3 specialized views:
 
 ---
 
-### 4.7. Research Insights Page (`/insights`)
-*Route Component: `Insights.tsx`*
-
-Presents 4 live, data-backed analytical observation cards derived from live queries:
-1. **Publication Acceleration**: Compares computer science output in 2000 vs. latest completed year (dramatic exponential growth).
-2. **Expanding Research Teams**: Evidence of team size expansion (mean authors per paper doubled over 25 years).
-3. **Venue Concentration**: The dominant role of open repositories (e.g., CoRR/arXiv) in shaping modern dissemination.
-4. **Strongest Scientific Partnership**: Highlights the dataset's top co-authorship pair (Maosong Sun & Zhiyuan Liu with 560 papers), linking straight into the network visualizer.
-
----
-
-### 4.8. Researcher Profile View (`/authors/{author_id}`)
+### 4.6. Researcher Profile View (`/authors/{author_id}`)
 *Route Component: `AuthorProfile.tsx`*
 
 - **Header**: Author full name, total publication count, career duration (first to latest year), active publication years, and total distinct collaborator count.
@@ -231,7 +208,7 @@ Presents 4 live, data-backed analytical observation cards derived from live quer
 
 ---
 
-### 4.9. Venue Profile View (`/venues/{venue_id}`)
+### 4.7. Venue Profile View (`/venues/{venue_id}`)
 *Route Component: `VenueProfile.tsx`*
 
 - **Header**: Venue full name, total indexed papers, active years, and total distinct contributing authors.
