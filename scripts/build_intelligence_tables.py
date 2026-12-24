@@ -227,7 +227,7 @@ def build_intelligence():
     # =========================================================
     # STEP 2: PUBLICATION TOPICS DISCOVERY
     # =========================================================
-    log("2. Discovering publication topics from 8.7M publications using vectorized keyword matching...")
+    log("2. Discovering publication topics using vectorized keyword matching...")
     con.execute("DROP TABLE IF EXISTS publication_topics")
     
     # We build publication_topics by matching keywords against titles for papers from 1960 onwards

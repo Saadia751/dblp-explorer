@@ -57,6 +57,7 @@ data/derived/large/
 !data/benchmarks/
 !data/benchmarks/*.csv
 !data/compressed/*.md5
+!data/sample/*.xml.gz
 
 # --- Binary Tools & Heavy Dependencies ---
 tools/

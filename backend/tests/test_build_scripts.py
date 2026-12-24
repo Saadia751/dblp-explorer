@@ -64,6 +64,18 @@ class BuildFromXml(unittest.TestCase):
         self.assertEqual(titles, ['An H2O model for cloud computing.', 'Schrödinger bridges in reinforcement learning.'])
         self.assertEqual(self.rows('SELECT name FROM authors ORDER BY name'), [('Ada Example',), ('José Sample',)])
 
+    def test_sample_build_keeps_the_published_author_order(self):
+        with TemporaryDirectory() as folder:
+            database = Path(folder) / 'sample.duckdb'
+            subprocess.run([sys.executable, str(ROOT / 'scripts' / 'build_sample.py')], check=True, capture_output=True,
+                           env={**os.environ, 'DBLP_DB_PATH': str(database)})
+            with duckdb.connect(str(database), read_only=True) as db:
+                stored = dict(db.execute("""SELECT publication_id, string_agg(a.name, '|||' ORDER BY pa.rowid)
+                    FROM publication_authors pa JOIN authors a USING (author_id) GROUP BY 1""").fetchall())
+                published = dict(db.execute("SELECT id, authors FROM raw_publications WHERE authors <> ''").fetchall())
+        self.assertGreater(len(published), 9000)
+        self.assertEqual(stored, published)
+
     def test_derived_tables(self):
         self.assertEqual(self.rows('SELECT weight FROM author_collaboration'), [(11,)])
         self.assertEqual(self.rows('SELECT weight FROM author_collaboration_dashboard_named'), [(11,)])

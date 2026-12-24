@@ -241,7 +241,7 @@ def _execute_interpreted_plan(plan: dict) -> AssistantQueryResponse | None:
         if kind == 'author':
             interval = ''
             if year_from is not None or year_to is not None:
-                interval = f" in {year_from if year_from is not None else 'all years'}–{year_to if year_to is not None else 'all years'}"
+                interval = f" in {year_from}" if year_from == year_to else f" in {year_from if year_from is not None else 'all years'}–{year_to if year_to is not None else 'all years'}"
             text = f"{entity[0].row['name']} has {count} distinct DBLP publications{interval}. Author names may group homonyms."
         else:
             text = f"{entity[0].row['name']} has {count} distinct DBLP publications."
@@ -711,7 +711,7 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             count = int(evidence.row['publication_count'])
             interval = ''
             if year_from is not None or year_to is not None:
-                interval = f" in {year_from if year_from is not None else 'all years'}–{year_to if year_to is not None else 'all years'}"
+                interval = f" in {year_from}" if year_from == year_to else f" in {year_from if year_from is not None else 'all years'}–{year_to if year_to is not None else 'all years'}"
             return _answer('answered', f"{source['title']} has {count} distinct DBLP publications{interval}. Author names may group homonyms.",
                            sources=[source], calculations=[_calculation(evidence)])
 

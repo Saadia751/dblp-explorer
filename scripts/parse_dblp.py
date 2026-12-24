@@ -12,7 +12,7 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-XML_FILE = BASE_DIR / "data" / "dblp.xml"
+XML_FILE = Path(os.environ.get("DBLP_XML_PATH", BASE_DIR / "data" / "dblp.xml"))
 DB_FILE = Path(os.environ.get("DBLP_DB_PATH", BASE_DIR / "database" / "dblp.duckdb"))
 LOG_FILE = BASE_DIR / "logs" / "parse.log"
 
@@ -409,7 +409,13 @@ unnest(
 string_split(authors,'|||')
 )
 
-AS author_name
+AS author_name,
+
+generate_subscripts(
+string_split(authors,'|||'), 1
+)
+
+AS position
 
 
 FROM raw_publications
@@ -435,6 +441,10 @@ ON e.id=p.publication_id
 JOIN authors a
 
 ON trim(e.author_name)=a.name
+
+
+-- The API reads the published author order from the row order.
+ORDER BY e.id, e.position
 
 """)
 
