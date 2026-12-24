@@ -39,7 +39,7 @@ The database is not in this repository. You build it from the public DBLP file, 
 
 ### 1. Install the backend
 
-Tested with Python 3.12.
+Needs Python 3.11 or newer (tested with 3.12) and Node.js 20.19+ or 22.12+ (tested with 24).
 
 ```bash
 python -m venv venv
