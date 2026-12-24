@@ -269,14 +269,14 @@ The visual style is governed by `dashboard/src/styles/tokens.css` and `dashboard
 ## 7. How to Run & Verify the Project
 
 ### Running the Backend
-From `c:\DBLP_Project`:
+From the project root:
 ```powershell
 $env:PYTHONPATH="."
 .\venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 ### Running the Frontend
-From `c:\DBLP_Project\dashboard`:
+From `dashboard`:
 ```powershell
 npm run dev
 # Dashboard launches at http://localhost:5173

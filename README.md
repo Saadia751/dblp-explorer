@@ -28,9 +28,11 @@ DBLP_Project/
 │   │   └── api.ts              # Backend API client
 ├── data/                       # DBLP raw dataset definitions & benchmark samples
 ├── database/                   # DuckDB database configuration & manifests
-├── docs/                       # Technical specs, architecture reviews, and handoff
+├── docs/                       # Technical specs and architecture reviews
 ├── reports/                    # Benchmarks & validation reports
-└── scripts/                    # Ingestion, index building, and evaluation utilities
+└── scripts/                    # Database and search index builders
+    ├── benchmarks/             # Speed and quality measurements
+    └── title_repair/           # One-time repair of cut-off titles, with its checks
 ```
 
 ## 🚀 Quick Start
@@ -99,7 +101,7 @@ The assistant's meaning-based title search currently works only with the author'
 python -m unittest backend.tests.test_api backend.tests.test_assistant_safety backend.tests.test_build_scripts
 ```
 
-These use small made-up databases. The other test files need the full database.
+These use small made-up databases. [CONTRIBUTING.md](CONTRIBUTING.md) lists the other tests and explains where things are.
 
 ## Reference
 

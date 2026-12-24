@@ -4,7 +4,7 @@ The dashboard uses the existing FastAPI, DuckDB, React, TypeScript, Recharts and
 
 ## Run locally
 
-From `C:\DBLP_Project`:
+From the project root:
 
 ```powershell
 .\venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8000
@@ -13,7 +13,7 @@ From `C:\DBLP_Project`:
 In another terminal:
 
 ```powershell
-cd C:\DBLP_Project\dashboard
+cd dashboard
 npm run dev -- --host 127.0.0.1
 ```
 
@@ -24,13 +24,14 @@ Open http://127.0.0.1:5173. API documentation: http://127.0.0.1:8000/docs.
 ## Pages
 
 - `/`: publication history, dataset metrics, leading researchers and venues, publication types.
-- `/trends`: decade explorer and annual publication/growth comparison.
-- `/authors`: paginated, sortable rising researcher rankings.
-- `/authors/:id`: career history, venues, collaborators and mini network.
-- `/venues`: paginated, sortable venue growth rankings.
-- `/venues/:id`: venue history and leading researchers.
+- `/board`: papers, people, venues and topics saved for the current browser session.
+- `/papers`, `/papers/:id`: publication search and details.
+- `/authors`, `/authors/:id`: researcher list and profiles.
+- `/venues`, `/venues/:id`: venue rankings and profiles.
 - `/network?author=:id`: researcher-centered network with strength, node count and year filters.
-- `/insights`: observations calculated from DuckDB.
+- `/topics`, `/topics/:id`: topics matched from title keywords.
+- `/data-quality`: how complete the data is and how each number is calculated.
+- `/assistant`: questions in plain language.
 
 Use the header search to find a researcher or venue. Tab/arrow keys navigate search results; Escape dismisses them. Graph nodes support keyboard profile navigation; the accompanying table supports recentering. Timeline charts offer a data table and a draggable time range.
 
@@ -55,5 +56,3 @@ npm run preview -- --host 127.0.0.1
 ```
 
 For deployment, configure the web server to fall back to `index.html` for frontend paths, so direct profile URLs work. API routes must remain routed to FastAPI. CORS allows local Vite development and preview origins; configure explicit origins for other deployments. The local analytics service is not an authenticated public API.
-
-See [IMPLEMENTATION.md](../IMPLEMENTATION.md) for the feature checklist, file inventory, API contracts, database queries, methodology, performance measurements and verification limits.

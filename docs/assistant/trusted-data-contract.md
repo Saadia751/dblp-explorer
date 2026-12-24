@@ -199,7 +199,7 @@ measured embedding/index work. No external model API is part of this design.
 
 ## Reproduce milestone 1
 
-From `C:\DBLP_Project`:
+From the project root:
 
 ```powershell
 venv/Scripts/python.exe scripts/title_repair/audit_trusted_data.py
