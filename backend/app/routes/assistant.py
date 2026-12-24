@@ -24,13 +24,8 @@ from ..services.assistant_query_planner import (
 )
 from ..services.agentic_rag import (
     DEFAULT_MODEL, ask_agentic_rag, is_ollama_ready, stream_agentic_rag,
-    _fetch_all_topic_papers, _extract_all_papers_topic,
 )
-from ..services.abstract_service import get_or_fetch_abstracts_batch
-from ..database import get_connection
-from contextlib import closing
-import io
-import urllib.parse
+from ..services.paper_export import build_export
 
 router = APIRouter(prefix="/api/assistant", tags=["AI Research Assistant"])
 logger = logging.getLogger(__name__)
@@ -803,206 +798,9 @@ def execute_query_stream(req: AssistantQueryRequest):
     )
 
 
-def generate_papers_excel(papers: list[dict], query_label: str = "DBLP Export") -> io.BytesIO:
-    import openpyxl
-    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-    from openpyxl.utils import get_column_letter
-
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "DBLP Papers"
-    ws.views.sheetView[0].showGridLines = True
-
-    # Title Banner Row
-    ws.merge_cells("A1:I1")
-    title_cell = ws["A1"]
-    title_cell.value = f"DBLP Research Intelligence — {query_label}"
-    title_cell.font = Font(name="Segoe UI", size=14, bold=True, color="1E3A8A")
-    title_cell.alignment = Alignment(horizontal="left", vertical="center")
-    ws.row_dimensions[1].height = 30
-
-    # Header Row
-    headers = [
-        "DBLP ID", "Title", "Authors", "Year", "Venue", "Type", "DBLP Key", "Abstract", "DBLP Link"
-    ]
-    ws.append([])  # row 2 spacer
-    ws.row_dimensions[2].height = 10
-
-    ws.append(headers)  # row 3 headers
-    ws.row_dimensions[3].height = 26
-
-    header_font = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
-    header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
-    header_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    thin_border = Border(
-        left=Side(style='thin', color='CBD5E1'),
-        right=Side(style='thin', color='CBD5E1'),
-        top=Side(style='thin', color='CBD5E1'),
-        bottom=Side(style='thin', color='CBD5E1')
-    )
-
-    for col_idx in range(1, len(headers) + 1):
-        cell = ws.cell(row=3, column=col_idx)
-        cell.font = header_font
-        cell.fill = header_fill
-        cell.alignment = header_align
-        cell.border = thin_border
-
-    # Data Rows
-    row_font = Font(name="Segoe UI", size=10)
-    alt_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
-    white_fill = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
-
-    for i, p in enumerate(papers, start=4):
-        dblp_id = p.get("publication_id", "")
-        title = p.get("title", "")
-        authors = p.get("authors", "")
-        year = p.get("year", "")
-        venue = p.get("venue_name", "")
-        ptype = p.get("type", "")
-        db_key = p.get("db_key", "")
-        abstract = p.get("abstract", "")
-        dblp_url = f"https://dblp.org/rec/{db_key}" if db_key else ""
-
-        ws.append([
-            dblp_id, title, authors, year, venue, ptype, db_key, abstract, dblp_url
-        ])
-        ws.row_dimensions[i].height = 42 if abstract else 22
-        current_fill = alt_fill if i % 2 == 0 else white_fill
-
-        for col_idx in range(1, len(headers) + 1):
-            cell = ws.cell(row=i, column=col_idx)
-            cell.font = row_font
-            cell.fill = current_fill
-            cell.border = thin_border
-            if col_idx in (1, 4, 6):
-                cell.alignment = Alignment(horizontal="center", vertical="top")
-            elif col_idx in (2, 8):
-                cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
-            elif col_idx == 9 and dblp_url:
-                cell.alignment = Alignment(horizontal="left", vertical="top")
-                cell.font = Font(name="Segoe UI", size=10, color="2563EB", underline="single")
-            else:
-                cell.alignment = Alignment(horizontal="left", vertical="top")
-
-    # Column Widths
-    col_widths = {
-        1: 12,
-        2: 45,
-        3: 32,
-        4: 10,
-        5: 25,
-        6: 14,
-        7: 24,
-        8: 70,
-        9: 35,
-    }
-    for col_idx, width in col_widths.items():
-        col_letter = get_column_letter(col_idx)
-        ws.column_dimensions[col_letter].width = width
-
-    bio = io.BytesIO()
-    wb.save(bio)
-    bio.seek(0)
-    return bio
-
-
-def generate_papers_csv(papers: list[dict]) -> io.BytesIO:
-    import csv
-    output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
-    headers = [
-        "DBLP ID", "Title", "Authors", "Year", "Venue", "Type", "DBLP Key", "Abstract", "DBLP Link"
-    ]
-    writer.writerow(headers)
-    for p in papers:
-        dblp_id = p.get("publication_id", "")
-        title = p.get("title", "")
-        authors = p.get("authors", "")
-        year = p.get("year", "")
-        venue = p.get("venue_name", "")
-        ptype = p.get("type", "")
-        db_key = p.get("db_key", "")
-        abstract = p.get("abstract", "")
-        dblp_url = f"https://dblp.org/rec/{db_key}" if db_key else ""
-        writer.writerow([
-            dblp_id, title, authors, year, venue, ptype, db_key, abstract, dblp_url
-        ])
-    bio = io.BytesIO(output.getvalue().encode("utf-8-sig"))
-    bio.seek(0)
-    return bio
-
-
-def _build_catalog_for_request(
-    query: str | None,
-    publication_ids: list[int] | None,
-    limit: int = 150,
-    export_format: str = "xlsx"
-) -> StreamingResponse:
-    papers: list[dict] = []
-    label = "DBLP Publications"
-
-    if publication_ids:
-        label = f"{len(publication_ids)} Selected Publications"
-        with closing(get_connection()) as conn:
-            pids = publication_ids[:limit]
-            placeholders = ",".join("?" for _ in pids)
-            rows = conn.execute(f"""
-                SELECT p.publication_id, p.db_key, p.title, p.year, p.type, COALESCE(v.name, '') as venue_name
-                FROM publications p
-                LEFT JOIN venues v ON p.venue_id = v.venue_id
-                WHERE p.publication_id IN ({placeholders})
-                ORDER BY p.year DESC NULLS LAST, p.publication_id DESC
-            """, pids).fetchall()
-            papers = [
-                {
-                    "publication_id": r[0],
-                    "db_key": r[1],
-                    "title": r[2],
-                    "year": r[3],
-                    "type": r[4],
-                    "venue_name": r[5],
-                }
-                for r in rows
-            ]
-    elif query:
-        clean_topic = _extract_all_papers_topic(query)
-        label = f"Topic: {clean_topic}"
-        papers = _fetch_all_topic_papers(clean_topic, limit=limit)
-
-    # 1. Fetch authors
-    if papers:
-        pids = [p["publication_id"] for p in papers]
-        with closing(get_connection()) as conn:
-            placeholders = ",".join("?" for _ in pids)
-            rows = conn.execute(f"""
-                SELECT pa.publication_id, string_agg(a.name, ', ' ORDER BY pa.rowid) as authors
-                FROM publication_authors pa
-                JOIN authors a ON pa.author_id = a.author_id
-                WHERE pa.publication_id IN ({placeholders})
-                GROUP BY pa.publication_id
-            """, pids).fetchall()
-            auth_map = dict(rows)
-            for p in papers:
-                p["authors"] = auth_map.get(p["publication_id"], "")
-
-        # 2. Fetch scientific abstracts
-        abs_map = get_or_fetch_abstracts_batch(papers, max_workers=6)
-        for p in papers:
-            p["abstract"] = abs_map.get(p["db_key"], "")
-
-    safe_filename = re.sub(r'[^a-zA-Z0-9_\-]+', '_', label.strip())[:40].strip('_') or "papers"
-    fmt = export_format.strip().lower()
-
-    if fmt == "csv":
-        stream = generate_papers_csv(papers)
-        media_type = "text/csv; charset=utf-8"
-        filename = f"dblp_{safe_filename}.csv"
-    else:
-        stream = generate_papers_excel(papers, query_label=label)
-        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        filename = f"dblp_{safe_filename}.xlsx"
-
+def _export_response(query: str | None, publication_ids: list[int] | None, limit: int,
+                     export_format: str) -> StreamingResponse:
+    stream, media_type, filename = build_export(query, publication_ids, limit, export_format)
     return StreamingResponse(
         stream,
         media_type=media_type,
@@ -1015,25 +813,25 @@ def _build_catalog_for_request(
 
 @router.post("/export-excel")
 def export_papers_excel_post(req: AssistantExportRequest):
-    return _build_catalog_for_request(req.query, req.publication_ids, req.limit, export_format=req.format or "xlsx")
+    return _export_response(req.query, req.publication_ids, req.limit, export_format=req.format or "xlsx")
 
 
 @router.get("/export-excel")
 def export_papers_excel_get(query: str = "", limit: int = Query(150, ge=1, le=500), format: str = "xlsx"):
-    return _build_catalog_for_request(query, None, limit, export_format=format)
+    return _export_response(query, None, limit, export_format=format)
 
 
 @router.get("/export-csv")
 def export_papers_csv_get(query: str = "", limit: int = Query(150, ge=1, le=500)):
-    return _build_catalog_for_request(query, None, limit, export_format="csv")
+    return _export_response(query, None, limit, export_format="csv")
 
 
 @router.post("/export-catalog")
 def export_papers_catalog_post(req: AssistantExportRequest):
-    return _build_catalog_for_request(req.query, req.publication_ids, req.limit, export_format=req.format or "xlsx")
+    return _export_response(req.query, req.publication_ids, req.limit, export_format=req.format or "xlsx")
 
 
 @router.get("/export-catalog")
 def export_papers_catalog_get(query: str = "", limit: int = Query(150, ge=1, le=500), format: str = "xlsx"):
-    return _build_catalog_for_request(query, None, limit, export_format=format)
+    return _export_response(query, None, limit, export_format=format)
 
