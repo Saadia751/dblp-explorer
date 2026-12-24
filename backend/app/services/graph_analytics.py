@@ -82,7 +82,7 @@ def compute_network_intelligence(nodes: list[dict], edges: list[dict], center_id
 
     # Normalize betweenness
     norm_factor = ((n_count - 1) * (n_count - 2)) if n_count > 2 else 1.0
-    norm_betweenness = {u: round((betweenness[u] * 2.0) / norm_factor, 4) for u in node_ids}
+    norm_betweenness = {u: round(betweenness[u] / norm_factor, 4) for u in node_ids}
 
     # 4. Community Detection (Multi-pass Label Propagation with weights)
     # Initialize each node in its own community
