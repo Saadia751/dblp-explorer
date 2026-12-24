@@ -9,7 +9,7 @@ from .routes import (
     data_quality, bridge
 )
 
-app = FastAPI(title='DBLP Research Intelligence API', version='3.0')
+app = FastAPI(title='DBLP Explorer API', version='3.0')
 
 
 @app.on_event('shutdown')
@@ -44,4 +44,4 @@ async def database_error(request: Request, exc: duckdb.Error):
 
 @app.get('/')
 def home():
-    return {'message': 'DBLP Research Intelligence API running'}
+    return {'message': 'DBLP Explorer API running'}

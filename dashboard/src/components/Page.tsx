@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react'
 
 export function PageHeader({ title, note, children }: { title: string; note?: ReactNode; children?: ReactNode }) {
-  useEffect(() => { document.title = `${title} · DBLP Research Intelligence` }, [title])
+  useEffect(() => { document.title = `${title} · DBLP Explorer` }, [title])
   return (
     <header className="page-header">
       <h1><Name>{title}</Name></h1>

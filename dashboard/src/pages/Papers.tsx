@@ -56,7 +56,7 @@ export default function Papers() {
         <PrintButton />
       </PageHeader>
       <div className="search" data-large>
-        <input type="search" aria-label="Words from the title" placeholder="Words from the title" value={filters.q} maxLength={120} onChange={e => change({ q: e.target.value })} />
+        <input type="search" spellCheck={false} aria-label="Words from the title" placeholder="Words from the title" value={filters.q} maxLength={120} onChange={e => change({ q: e.target.value })} />
       </div>
       <div className="filters">
         <div className="field">

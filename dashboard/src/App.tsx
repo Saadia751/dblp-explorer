@@ -108,7 +108,7 @@ export default function App() {
       <div className="app">
         <div className="sidebar" data-open={menu}>
           <div className="sidebar-top">
-            <a className="brand" href="/">DBLP <span>Research Intelligence</span></a>
+            <a className="brand" href="/">DBLP <span>Explorer</span></a>
             <button type="button" className="plain" onClick={() => setCommand(true)} aria-haspopup="dialog">Search</button>
             <button type="button" className="plain" aria-expanded={menu} aria-controls="navigation" onClick={() => setMenu(!menu)}>{menu ? 'Close' : 'Menu'}</button>
           </div>

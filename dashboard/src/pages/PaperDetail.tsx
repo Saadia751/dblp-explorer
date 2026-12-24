@@ -10,7 +10,7 @@ import { recordLabel } from '../lib/recordTypes'
 export default function PaperDetail({ id }: { id: string }) {
   const state = useResource(`paper:${id}`, s => api.publication(id, s))
   const paper = state.data
-  useEffect(() => { if (paper) document.title = `${paperTitle(paper.title)} · DBLP Research Intelligence` }, [paper])
+  useEffect(() => { if (paper) document.title = `${paperTitle(paper.title)} · DBLP Explorer` }, [paper])
   if (!paper) return <Loading {...state} />
 
   const source = [paper.venue_name, paper.year].filter(Boolean).join(', ')

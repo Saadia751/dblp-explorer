@@ -31,7 +31,7 @@ def _excel_file(papers: list[dict], label: str) -> io.BytesIO:
     # Title Banner Row
     ws.merge_cells("A1:I1")
     title_cell = ws["A1"]
-    title_cell.value = f"DBLP Research Intelligence — {label}"
+    title_cell.value = f"DBLP Explorer: {label}"
     title_cell.font = Font(name="Segoe UI", size=14, bold=True, color="1E3A8A")
     title_cell.alignment = Alignment(horizontal="left", vertical="center")
     ws.row_dimensions[1].height = 30

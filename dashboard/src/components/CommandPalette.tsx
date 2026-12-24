@@ -57,7 +57,7 @@ export function CommandPalette({ pages, onClose }: { pages: NavLink[]; onClose: 
       items[(index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
     }}>
       <div className="palette-input">
-        <input autoFocus type="search" aria-label="Search papers, researchers, topics, venues and pages" placeholder="Paper, researcher, topic, venue or page" value={text} onChange={e => setText(e.target.value)}
+        <input autoFocus type="search" spellCheck={false} aria-label="Search papers, researchers, topics, venues and pages" placeholder="Paper, researcher, topic, venue or page" value={text} onChange={e => setText(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') dialog.current?.querySelector('a')?.click() }} />
         <button type="button" className="plain" onClick={onClose}>Close</button>
       </div>

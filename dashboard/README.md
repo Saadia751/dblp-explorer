@@ -1,4 +1,4 @@
-# DBLP Research Intelligence
+# DBLP Explorer
 
 The dashboard is built with React, TypeScript, Vite, Recharts and D3, with plain CSS. Its font, IBM Plex (SIL Open Font License), is installed with the other packages and served from the dashboard itself.
 

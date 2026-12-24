@@ -60,6 +60,7 @@ export function SearchBar({ onAuthor, label, large = false, shortcut = false }: 
         aria-autocomplete="list"
         aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
         autoComplete="off"
+        spellCheck={false}
         maxLength={120}
         placeholder={label}
         value={text}

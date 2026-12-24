@@ -492,7 +492,7 @@ Rules:
 - Output pure JSON only without markdown formatting.
 """
 
-SYNTHESIS_SYSTEM_PROMPT = """You are the DBLP Research Intelligence Assistant.
+SYNTHESIS_SYSTEM_PROMPT = """You are the DBLP Explorer assistant.
 Your task is to answer the user's question directly, accurately, and concisely based ONLY on the provided evidence.
 
 Guidelines:
