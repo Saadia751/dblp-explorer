@@ -42,11 +42,6 @@
 .assistant-provenance dd { margin: 0; min-width: 0; }
 .assistant-provenance pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 10px; border-radius: 6px; background: var(--bg, #f3f1eb); font: 11px/1.5 var(--font-mono, monospace); }
 .assistant-boundary { margin-top: 20px; color: var(--muted, #777872); font-size: 12px; }
-.source-badge-grounded { margin-left: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; background: #e1f0e8; color: #1f683e; font: 600 10px var(--font-mono, monospace); text-transform: uppercase; }
-.assistant-abstract-disclosure { margin-top: 8px; border: 1px solid var(--line, #dedbd2); border-radius: 6px; background: var(--bg, #f8f6f0); padding: 8px 12px; }
-.assistant-abstract-disclosure summary { cursor: pointer; font: 600 11px var(--font-mono, monospace); color: var(--accent, #a6532c); user-select: none; }
-.assistant-abstract-disclosure summary:hover { text-decoration: underline; }
-.assistant-abstract-content { margin: 8px 0 2px; font-size: 13px; line-height: 1.55; color: var(--text, #17191b); font-family: inherit; border-left: 3px solid var(--accent, #a6532c); padding-left: 10px; font-style: normal; }
 @media (max-width: 600px) { .assistant-form, .assistant-result { padding: 16px; } .assistant-provenance dl { grid-template-columns: 1fr; gap: 4px; } }
 @media (prefers-reduced-motion: reduce) { .assistant-spinner { animation: none; } }
 
