@@ -8,6 +8,7 @@ from unittest.mock import patch
 import duckdb
 from fastapi.testclient import TestClient
 from backend.app.main import app
+from backend.app.services import agentic_rag
 from backend.app.services.duckdb import clear_cache, query
 
 
@@ -442,7 +443,9 @@ class IntelligenceAPI(TestCase):
         self.assertIn('degree_centrality', first_node)
         self.assertIn('pagerank', first_node)
 
-    def test_assistant_query_endpoint(self):
+    # Without this, a key in .env would send the questions to a real model.
+    @patch.object(agentic_rag, 'is_agentic_rag_ready', return_value=False)
+    def test_assistant_query_endpoint(self, _):
         # Question outside the data
         r = self.client.post('/api/assistant/query', json={'query': 'Compare Stanford vs MIT'})
         self.assertEqual(r.status_code, 200)

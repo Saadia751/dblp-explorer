@@ -196,6 +196,30 @@ class AnswerContext(unittest.TestCase):
             agentic_rag.ask_agentic_rag('How many papers in 2020?')
         self.assertEqual(json.loads(sent[1])['executed_sql'], sql)
 
+    def test_answer_step_knows_a_list_was_cut(self):
+        with TemporaryDirectory() as folder:
+            database = Path(folder) / 'many.duckdb'
+            with duckdb.connect(str(database)) as db:
+                db.execute('CREATE TABLE publications AS SELECT range AS publication_id, 2021 AS year FROM range(100)')
+            with patch.dict(os.environ, {'DBLP_DB_PATH': str(database)}):
+                for sql, shown, total in (
+                    ('SELECT publication_id FROM publications WHERE year > 2020 ORDER BY year DESC LIMIT 20', 8, 100),
+                    ('WITH p AS (SELECT * FROM publications) SELECT publication_id FROM p LIMIT 5 -- note', 5, 100),
+                    ('SELECT publication_id FROM publications', 8, 100),
+                    ('SELECT publication_id FROM publications WHERE publication_id < 3 LIMIT 20', 3, 3),
+                    # A ranking's total would count groups, not papers, so it is left out.
+                    ('SELECT publication_id, COUNT(*) AS n FROM publications GROUP BY 1 ORDER BY n DESC LIMIT 5', 5, None),
+                    ('SELECT COUNT(*) FROM publications', 1, None),
+                ):
+                    with self.subTest(sql=sql):
+                        rows, error = execute_safe_sql(sql)
+                        self.assertIsNone(error)
+                        used = agentic_rag.AssistantCalculation(
+                            description='', filters={'sql': sql}, database_version='', result={})
+                        payload = agentic_rag._evidence_payload('question', rows, [used])
+                        self.assertEqual(payload['rows_shown'], shown)
+                        self.assertEqual(payload.get('total_matching_rows'), total)
+
 
 if __name__ == '__main__':
     unittest.main()

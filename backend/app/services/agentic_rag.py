@@ -500,6 +500,7 @@ Guidelines:
 - For lists or comparisons, present at most the top 5 key highlights in bullet points.
 - Do not invent facts, methods, or findings not present in the evidence.
 - When "executed_sql" is supplied, "retrieved_evidence" is exactly what that query returned. Its WHERE conditions were applied, so state the result with those conditions (for example, the year).
+- "retrieved_evidence" can be only the first rows of a longer list. Never present "rows_shown" as the number of results. If "total_matching_rows" is supplied, state that number as the total and say you are showing examples.
 - When several author records match a name, lead with the largest record by its exact stored name and mention the others. They may be different people, so never add their counts together.
 - The data has no citation counts, impact scores, or affiliations. If asked for them, say they are not available. Never state them from memory.
 - Respect any supplied publication-year filter. Use only matching records; if the filtered evidence is empty, say no matching records were found.
@@ -674,6 +675,23 @@ def execute_safe_sql(sql: str) -> tuple[list[dict[str, Any]], str | None]:
             timer.cancel()
 
 
+def _total_matching_rows(sql: str) -> int | None:
+    """Count what a list query matches without its LIMIT. None for rankings, aggregates and failures."""
+    try:
+        with closing(get_connection()) as db:
+            tree = json.loads(db.execute("SELECT json_serialize_sql(?::VARCHAR)", [sql]).fetchone()[0])
+            query = tree["statements"][0]["node"]
+            if query.get("group_expressions"):
+                return None
+            query["modifiers"] = [m for m in query["modifiers"] if m["type"] != "LIMIT_MODIFIER"]
+            unlimited = db.execute("SELECT json_deserialize_sql(?::JSON)", [json.dumps(tree)]).fetchone()[0]
+    except Exception as exc:
+        logger.warning("Could not count the full result: %s", exc)
+        return None
+    rows, error = execute_safe_sql(f"SELECT COUNT(*) AS total FROM ({unlimited}) AS matches")
+    return None if error or not rows else rows[0]["total"]
+
+
 def _extract_json(text: str) -> dict[str, Any] | None:
     cleaned = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text.strip(), flags=re.I)
     start, end = cleaned.find("{"), cleaned.rfind("}")
@@ -767,10 +785,14 @@ def _all_papers_plan(query: str, year_filter: dict[str, int | str] | None) -> tu
 def _evidence_payload(query: str, rows: list[dict[str, Any]],
                       calculations: list[AssistantCalculation]) -> dict[str, Any]:
     """Give the answer step the rows and the query behind them, so a bare count keeps its meaning."""
-    payload: dict[str, Any] = {"user_question": query, "retrieved_evidence": rows[:8]}
+    shown = rows[:8]
+    payload: dict[str, Any] = {"user_question": query, "retrieved_evidence": shown, "rows_shown": len(shown)}
     sql = calculations[0].filters.get("sql") if calculations else None
     if sql:
         payload["executed_sql"] = sql
+        total = _total_matching_rows(sql) if len(rows) > 1 else None
+        if total is not None:
+            payload["total_matching_rows"] = total
     return payload
 
 
