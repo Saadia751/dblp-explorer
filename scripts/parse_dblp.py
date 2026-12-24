@@ -1,3 +1,4 @@
+import os
 import time
 import duckdb
 import pyarrow as pa
@@ -12,7 +13,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 XML_FILE = BASE_DIR / "data" / "dblp.xml"
-DB_FILE = BASE_DIR / "database" / "dblp.duckdb"
+DB_FILE = Path(os.environ.get("DBLP_DB_PATH", BASE_DIR / "database" / "dblp.duckdb"))
 LOG_FILE = BASE_DIR / "logs" / "parse.log"
 
 
@@ -61,7 +62,7 @@ if DB_FILE.exists():
     )
 
 
-DB_FILE.parent.mkdir(exist_ok=True)
+DB_FILE.parent.mkdir(parents=True, exist_ok=True)
 LOG_FILE.parent.mkdir(exist_ok=True)
 
 

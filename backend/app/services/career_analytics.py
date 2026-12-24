@@ -1,6 +1,18 @@
 """Describe a researcher's career from the dates, topics and coauthors of their DBLP papers."""
-from typing import Any
+from collections import Counter
+from typing import Any, Iterable
 from .duckdb import query
+
+
+NO_TOPIC = 'No matched topic'
+
+
+def _main_topic(rows: Iterable[dict]) -> str:
+    """Topic with the most papers, ties broken by name."""
+    papers = Counter()
+    for row in rows:
+        papers[row['topic_name']] += row['count']
+    return min(papers, key=lambda name: (-papers[name], name)) if papers else NO_TOPIC
 
 
 def compute_career_intelligence(author_id: int) -> dict[str, Any] | None:
@@ -79,7 +91,7 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any] | None:
     ORDER BY atp.publication_count DESC
     LIMIT 3
     """, (author_id,))
-    top_topic_names = [t['topic_name'] for t in overall_topics] or ['no matched topic']
+    top_topic_names = [t['topic_name'] for t in overall_topics] or [NO_TOPIC]
     primary_domain = top_topic_names[0]
 
     # 3. Detect Career Stage
@@ -133,11 +145,9 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any] | None:
     eras = []
     if career_span >= 10:
         mid_split = first_year + (career_span // 2)
-        early_topics = [th['topic_name'] for th in topic_history if th['year'] < mid_split]
-        late_topics = [th['topic_name'] for th in topic_history if th['year'] >= mid_split]
 
-        early_focus = max(set(early_topics), key=early_topics.count) if early_topics else top_topic_names[0]
-        late_focus = max(set(late_topics), key=late_topics.count) if late_topics else (top_topic_names[1] if len(top_topic_names) > 1 else top_topic_names[0])
+        early_focus = _main_topic(th for th in topic_history if th['year'] < mid_split)
+        late_focus = _main_topic(th for th in topic_history if th['year'] >= mid_split)
 
         eras.append({
             "era_name": "First half of career",
@@ -166,7 +176,8 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any] | None:
     author_row = query("SELECT name FROM authors WHERE author_id = ?", (author_id,))
     author_name = author_row[0]['name'] if author_row else "This researcher"
 
-    if len(eras) >= 2 and eras[0]['primary_focus'] != eras[1]['primary_focus']:
+    focuses = [era['primary_focus'] for era in eras]
+    if len(set(focuses)) == 2 and NO_TOPIC not in focuses:
         topic_text = f" The most frequent topic changed from {eras[0]['primary_focus']} to {eras[1]['primary_focus']} in the second half of that period."
     elif overall_topics:
         topic_text = f" The most frequent topic is {primary_domain}."

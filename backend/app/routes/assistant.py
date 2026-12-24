@@ -137,21 +137,28 @@ def _year_bounds(question: str) -> tuple[int | None, int | None]:
 _CITATION_QUESTION = re.compile(
     r"\b(?:cited|cites|citing|citations|h-?index|hirsch|impact factor|citation (?:counts?|numbers?|totals?|rates?|rank\w*))\b")
 _AFFILIATION_QUESTION = re.compile(
-    r"\b(?:institutions?|affiliat\w+|universit(?:y|ies)|employers?|works at|worked at)\b"
-    r"|\b(?:where|who|which|what)\b.*\bworks? at\b|\bwhere do(?:es)?\b.*\bwork\b")
+    r"\b(?:which|what|top|best|leading)\s+(?:\w+\s+){0,2}(?:institutions?|universit(?:y|ies)|employers?|company|companies)\b"
+    r"|\baffiliat\w+\b|\bwho\b.*\bworks? (?:at|for)\b|\bwhere do(?:es)?\b.*\bwork\b"
+    r"|\b(?:university|institution)\s+(?:papers|publications|researchers|authors)\b")
 _INFLUENCE_QUESTION = re.compile(r"\b(?:influential|most impactful|highest[- ]impact)\b")
+# Wording that asks for the missing data wherever it appears, even after a topic.
+_CITATION_REQUEST = re.compile(
+    r"\b(?:most|highest|fewest|top|how many|number of)[\s-]+(?:\w+\s+)?(?:cited|citations)\b|\bcitation counts?\b")
+_AFFILIATION_REQUEST = re.compile(r"\b(?:from|by)\s+(?:\w+\s+){0,3}(?:university|institutions?)\b")
+_TOPIC_START = re.compile(
+    r"\b(?:about|related to|regarding|titled|on the topic of|(?:papers?|publications?|articles?|research|work|studies)\s+(?:on|in))\b")
 
 
 def _missing_data_answer(q: str) -> AssistantQueryResponse | None:
     """Refuse questions about data DBLP does not have, before any model sees them."""
     # A topic or title may mention these words ("papers about citation networks").
-    asked = re.sub(r"[\"“][^\"”]*[\"”]", " ", q.lower())
-    asked = re.split(r"\b(?:about|related to|regarding|titled|on the topic of)\b", asked, maxsplit=1)[0]
-    if _CITATION_QUESTION.search(asked):
+    text = re.sub(r"[\"“][^\"”]*[\"”]", " ", q.lower())
+    asked = _TOPIC_START.split(text, maxsplit=1)[0]
+    if _CITATION_QUESTION.search(asked) or _CITATION_REQUEST.search(text):
         return _answer('unavailable',
                        'Citation data is not part of this DBLP dataset, so citation counts, h-index and most-cited lists are not available. Publication counts, venues, years and coauthors are.',
                        code='citation_data_unavailable')
-    if _AFFILIATION_QUESTION.search(asked):
+    if _AFFILIATION_QUESTION.search(asked) or _AFFILIATION_REQUEST.search(text):
         return _answer('unavailable',
                        'Affiliations are not part of this DBLP dataset, so questions about universities, institutions or employers cannot be answered. Publication counts, venues, years and coauthors are available.',
                        code='affiliation_data_unavailable')

@@ -16,6 +16,7 @@ from backend.app.main import app
 from backend.app.routes.assistant import _missing_data_answer
 from backend.app.services import agentic_rag
 from backend.app.services.agentic_rag import execute_safe_sql
+from backend.app.services.year_filters import parse_year_filter, strip_year_filter
 
 SECRET = 'dummy-file-content'
 
@@ -73,6 +74,12 @@ class AssistantSql(unittest.TestCase):
             'SELECT * FROM duckdb_settings()',
             'SELECT * FROM information_schema.tables',
             'SELECT * FROM "sqlite_master"',
+            "SELECT * FROM query('SELECT name, value FROM duckdb_settings()')",
+            "SELECT $$'$$ AS q, name, value FROM duckdb_settings() WHERE 'a'='a'",
+            'SELECT * FROM pg_settings',
+            'SELECT * FROM (WITH pg_settings AS (SELECT 1) SELECT 1), pg_settings',
+            "SELECT current_setting('threads')",
+            'SELECT * FROM (SHOW TABLES)',
         ):
             self.assert_blocked(sql)
 
@@ -107,6 +114,8 @@ class MissingData(unittest.TestCase):
             "What is Kassem Danach's most cited publication?": 'unavailable',
             'Which author has the highest h-index?': 'unavailable',
             'most cited papers about graphs': 'unavailable',
+            'Which papers about deep learning have the most citations?': 'unavailable',
+            'papers about robotics from Stanford University': 'unavailable',
             'Where does Geoffrey Hinton work?': 'unavailable',
             'What is the affiliation of Geoffrey Hinton?': 'unavailable',
             'Which institutions dominate quantum computing?': 'unavailable',
@@ -121,6 +130,9 @@ class MissingData(unittest.TestCase):
             'papers about universities and citations',
             'Who wrote "Most Cited Institutions in Computing"?',
             'How does dropout work?',
+            'Find papers on university timetabling',
+            'What methods work at scale?',
+            'How many papers about citations are there?',
             'How many papers were published in 2020?',
             'Who are the top authors by publication count?',
         ):
@@ -139,6 +151,32 @@ class MissingData(unittest.TestCase):
         self.assertEqual([event['type'] for event in events], ['init', 'token', 'done'])
         self.assertEqual(events[0]['status'], 'unavailable')
         self.assertIn('Citation data is not part', events[1]['token'])
+
+
+class YearLimits(unittest.TestCase):
+    def test_hyphenated_ranges_keep_both_years(self):
+        for text in ('graph coloring from 2010-2015', 'graph coloring between 2010 – 2015', 'graph coloring from 2010 to 2015'):
+            with self.subTest(text=text):
+                parsed, _ = parse_year_filter(text)
+                self.assertEqual((parsed['year_from'], parsed['year_to']), (2010, 2015))
+                self.assertEqual(strip_year_filter(text), 'graph coloring')
+
+    def test_export_keeps_the_years_and_a_topic_is_required(self):
+        question = 'all papers on graph coloring from 2010-2015'
+        years, _ = parse_year_filter(question)
+        is_all, topic, export = agentic_rag._all_papers_plan(question, years)
+        self.assertTrue(is_all)
+        self.assertEqual(topic, 'graph coloring')
+        self.assertEqual(parse_year_filter(agentic_rag._extract_all_papers_topic(export))[0]['year_to'], 2015)
+        question = 'Show all papers published after 2020'
+        self.assertFalse(agentic_rag._all_papers_plan(question, parse_year_filter(question)[0])[0])
+
+    def test_keyword_index_answers_when_the_vector_index_is_missing(self):
+        found = [{'publication_id': n, 'year': year} for n, year in enumerate((2019, 2021, None))]
+        with patch.object(agentic_rag, 'search_titles', side_effect=agentic_rag.TitleIndexUnavailable), \
+             patch.object(agentic_rag, '_fast_search_titles', return_value=found):
+            rows = agentic_rag._title_candidates('graphs', {'year_from': 2020, 'year_to': None})
+        self.assertEqual([row['publication_id'] for row in rows], [1])
 
 
 class AnswerContext(unittest.TestCase):

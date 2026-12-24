@@ -6,7 +6,7 @@ A high-performance research intelligence platform and local agentic discovery as
 
 - **Hybrid Agentic RAG:** Dual-tier natural language research assistant powered by high-speed cloud inference (Groq `qwen/qwen3.8-27b`, ~400+ tokens/s) with seamless automatic fallback to local Ollama (`qwen2.5-coder:7b`) on CPU when offline.
 - **Text-to-SQL & Self-Correction:** Schema-aware query planner generating safe read-only DuckDB SQL with automated self-correction loops.
-- **Hybrid Retrieval:** Dense semantic retrieval (MiniLM embeddings + Faiss HNSW index) combined with lexical SQLite FTS5 across 8.73M publication titles.
+- **Hybrid Retrieval:** Dense semantic retrieval (MiniLM embeddings + Faiss HNSW index) combined with lexical search across 8.73M publication titles.
 - **Deep Analytics Engine:** High-performance DuckDB analytics spanning publications, authors, venues, topics, and coauthorship.
 - **Interactive UI:** Modern React + TypeScript + Vite frontend with rich data visualizations (D3, Recharts), graph exploration, and verified calculation provenance.
 
@@ -85,7 +85,7 @@ Open http://localhost:5173.
   ```
   *(The system automatically routes to local Ollama if offline or if the cloud API is unreachable).*
 
-The assistant's title search needs a separate index. See the notes at the top of `scripts/build_full_title_index.py`.
+The assistant's meaning-based title search currently works only with the author's original database file, because the index is tied to that file's checksum. With a database you build yourself, the dashboard and the assistant's counts, rankings and coauthor questions work, but title search does not.
 
 ## Data limits
 

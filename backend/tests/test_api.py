@@ -384,6 +384,13 @@ class IntelligenceAPI(TestCase):
         self.assertEqual((career['first_year'], career['latest_year']), (2000, self.end))
         self.assertIn('Same Name has 4 dated papers', career['narrative'])
 
+    def test_main_topic_counts_papers_and_does_not_guess(self):
+        from backend.app.services.career_analytics import NO_TOPIC, _main_topic
+        rows = [{'topic_name': 'A', 'count': 1}] * 3 + [{'topic_name': 'B', 'count': 20}]
+        self.assertEqual(_main_topic(rows), 'B')
+        self.assertEqual(_main_topic([{'topic_name': 'Z', 'count': 1}, {'topic_name': 'C', 'count': 1}]), 'C')
+        self.assertEqual(_main_topic([]), NO_TOPIC)
+
     def test_similarity_uses_real_overlap(self):
         with duckdb.connect(str(self.path)) as db:
             db.execute('INSERT INTO author_topics VALUES (2, 1, 2, 100.0), (4, 1, 1, 100.0)')

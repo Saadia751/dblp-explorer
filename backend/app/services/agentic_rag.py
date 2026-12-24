@@ -388,7 +388,17 @@ def _title_candidates(search_query: str, year_filter: dict[str, int | str] | Non
     """Retrieve bounded title candidates, enforcing year filters before top-k selection."""
     search_query = strip_year_filter(search_query)
     if year_filter:
-        matches = search_titles(search_query, limit=8, year_filter=year_filter)
+        try:
+            matches = search_titles(search_query, limit=8, year_filter=year_filter)
+        except TitleIndexUnavailable:
+            # The keyword index can still answer; look deeper because years are applied afterwards.
+            low, high = year_filter.get('year_from'), year_filter.get('year_to')
+            keyword = [item for item in _fast_search_titles(search_query, limit=500)
+                       if item['year'] is not None
+                       and (low is None or item['year'] >= low) and (high is None or item['year'] <= high)]
+            if not keyword:
+                raise
+            return keyword[:8]
         return [{
             'publication_id': item.publication_id,
             'db_key': item.db_key,
@@ -584,25 +594,48 @@ def call_rag_llm(
 ASSISTANT_TABLES = frozenset({
     "publications", "authors", "publication_authors", "venues", "topics", "publication_topics",
 })
-_SYSTEM_CATALOG = re.compile(
-    r"\b(?:duckdb_\w+|pragma_\w+|sqlite_\w+|information_schema|pg_catalog|current_setting|sniff_csv|getenv)\b",
-    re.IGNORECASE)
+_ALLOWED_TABLE_FUNCTIONS = frozenset({"unnest", "range", "generate_series"})
+_BLOCKED_FUNCTIONS = frozenset({"current_setting", "getenv"})
+
+
+def _sql_nodes(node: Any):
+    """Yield every object in DuckDB's JSON syntax tree."""
+    if isinstance(node, dict):
+        yield node
+        node = list(node.values())
+    if isinstance(node, list):
+        for child in node:
+            yield from _sql_nodes(child)
 
 
 def _sql_violation(db: duckdb.DuckDBPyConnection, sql: str) -> str | None:
     """Return why this model-written SQL may not run, or None when it is allowed.
 
-    DuckDB's own parser decides what the statement is and which tables it reaches,
-    including through CTEs, subqueries and views.
+    Decisions use DuckDB's own parser, not text matching, so quoting and comments
+    cannot hide a table, function or second statement.
     """
-    statements = db.extract_statements(sql)
-    if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+    tree = json.loads(db.execute("SELECT json_serialize_sql(?::VARCHAR)", [sql]).fetchone()[0])
+    if tree.get("error") or len(tree.get("statements", [])) != 1:
         return "Only a single read-only SELECT statement is permitted."
-    without_strings = re.sub(r"'(?:[^']|'')*'", "''", sql)
-    if _SYSTEM_CATALOG.search(without_strings):
-        return "System tables and settings are not available."
-    extra = {name.lower() for name in db.get_table_names(sql)} - ASSISTANT_TABLES
-    if extra:
+
+    named, common = set(), set()
+    for node in _sql_nodes(tree["statements"]):
+        kind = node.get("type")
+        if kind == "SHOW_REF":
+            return "System tables and settings are not available."
+        if kind == "BASE_TABLE":
+            named.add(node["table_name"].lower())
+        if kind == "TABLE_FUNCTION" and node["function"].get("function_name", "").lower() not in _ALLOWED_TABLE_FUNCTIONS:
+            return "Table functions are not available."
+        if node.get("function_name", "").lower() in _BLOCKED_FUNCTIONS:
+            return "System tables and settings are not available."
+        common.update(entry["key"].lower() for entry in node.get("cte_map", {}).get("map", []))
+
+    # A CTE may use any name except a system view's, which it could otherwise disguise.
+    system_views = {row[0].lower() for row in db.execute("SELECT view_name FROM duckdb_views() WHERE internal").fetchall()}
+    # get_table_names resolves CTE scope and views; the tree also shows system views, which it omits.
+    reached = {name.lower() for name in db.get_table_names(sql)} | (named - common) | (named & system_views)
+    if reached - ASSISTANT_TABLES:
         return "Only these tables are available: " + ", ".join(sorted(ASSISTANT_TABLES)) + "."
     return None
 
@@ -722,6 +755,15 @@ def _extract_sources(rows: list[dict[str, Any]]) -> list[AssistantSource]:
     return sources
 
 
+def _all_papers_plan(query: str, year_filter: dict[str, int | str] | None) -> tuple[bool, str | None, str | None]:
+    """Return whether this asks for every paper on a topic, the topic, and the matching export query."""
+    topic = _extract_all_papers_topic(strip_year_filter(query)) if _is_all_papers_request(query) else ""
+    if len(topic) < 2:
+        return False, None, None
+    # The export endpoint reads the years back out of this text.
+    return True, topic, f"{topic} {year_filter['description']}" if year_filter else topic
+
+
 def _evidence_payload(query: str, rows: list[dict[str, Any]],
                       calculations: list[AssistantCalculation]) -> dict[str, Any]:
     """Give the answer step the rows and the query behind them, so a bare count keeps its meaning."""
@@ -748,11 +790,10 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
         )
 
     year_filter, _ = parse_year_filter(query)
-    is_all = _is_all_papers_request(query)
-    clean_topic = _extract_all_papers_topic(strip_year_filter(query)) if is_all else None
+    is_all, clean_topic, export_query = _all_papers_plan(query, year_filter)
 
     # Step 1: Query Planning & Candidate Retrieval
-    if is_all and clean_topic:
+    if is_all:
         all_papers = _fetch_all_topic_papers(clean_topic, limit=150, year_filter=year_filter)
         # Instant cache lookup (no blocking network calls during chat)
         for item in all_papers:
@@ -904,7 +945,7 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
             sources=[],
             calculations=calculations,
             is_all_papers=is_all,
-            export_query=clean_topic if is_all else None,
+            export_query=export_query,
         )
 
     # Step 3: Synthesis (Format Top-3-CD concatenated documents if abstracts present)
@@ -965,7 +1006,7 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
         sources=sources,
         calculations=calculations,
         is_all_papers=is_all,
-        export_query=clean_topic if is_all else None,
+        export_query=export_query,
     )
 
 
@@ -978,10 +1019,9 @@ def stream_agentic_rag(query: str, request_id: str | None = None):
         return
 
     year_filter, _ = parse_year_filter(query)
-    is_all = _is_all_papers_request(query)
-    clean_topic = _extract_all_papers_topic(strip_year_filter(query)) if is_all else None
+    is_all, clean_topic, export_query = _all_papers_plan(query, year_filter)
 
-    if is_all and clean_topic:
+    if is_all:
         yield f"data: {json.dumps({'type': 'status', 'message': f'Retrieving all matching papers for "{clean_topic}" from DBLP database...'})}\n\n"
         all_papers = _fetch_all_topic_papers(clean_topic, limit=150, year_filter=year_filter)
         # Instant cache lookup (no blocking network calls during chat)
@@ -1140,7 +1180,7 @@ def stream_agentic_rag(query: str, request_id: str | None = None):
         "sources": [s.model_dump() for s in sources],
         "calculations": [c.model_dump() for c in calculations],
         "is_all_papers": is_all,
-        "export_query": clean_topic if is_all else None,
+        "export_query": export_query,
     }
     yield f"data: {json.dumps(init_data)}\n\n"
 

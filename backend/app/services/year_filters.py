@@ -5,8 +5,8 @@ import re
 
 _YEAR = r'(?:19|20)\d{2}'
 _PATTERNS = (
-    ('between', re.compile(rf'\bbetween\s+({_YEAR})\s+(?:and|to|through|-)\s+({_YEAR})\b', re.I)),
-    ('range', re.compile(rf'\bfrom\s+({_YEAR})\s+(?:to|through|until|and|-)\s+({_YEAR})\b', re.I)),
+    ('between', re.compile(rf'\bbetween\s+({_YEAR})(?:\s+(?:and|to|through)\s+|\s*[-–—]\s*)({_YEAR})\b', re.I)),
+    ('range', re.compile(rf'\bfrom\s+({_YEAR})(?:\s+(?:to|through|until|and)\s+|\s*[-–—]\s*)({_YEAR})\b', re.I)),
     ('before', re.compile(rf'\b(?:before|prior\s+to|earlier\s+than)\s+({_YEAR})\b', re.I)),
     ('after', re.compile(rf'\b(?:after|later\s+than)\s+({_YEAR})\b', re.I)),
     ('since', re.compile(rf'\b(?:since|starting\s+in|from)\s+({_YEAR})\b', re.I)),
