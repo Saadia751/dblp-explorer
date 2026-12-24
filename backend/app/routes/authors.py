@@ -194,7 +194,7 @@ def productivity_scatter():
     SELECT t.author_id, t.name, t.papers, COALESCE(c.collaborators, 0) as collaborators
     FROM top_100 t
     LEFT JOIN collab_counts c USING (author_id)
-    ORDER BY t.papers DESC''')
+    ORDER BY t.papers DESC, t.author_id''')
 
 
 @router.get('/{author_id}', response_model=AuthorProfile)

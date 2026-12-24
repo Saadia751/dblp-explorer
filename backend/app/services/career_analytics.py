@@ -79,7 +79,7 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any] | None:
     JOIN topics t USING(topic_id)
     WHERE pa.author_id = ? AND p.year IS NOT NULL
     GROUP BY p.year, t.topic_name, t.category
-    ORDER BY p.year, count DESC
+    ORDER BY p.year, count DESC, topic_name
     """, (author_id,))
 
     # Primary topics overall
