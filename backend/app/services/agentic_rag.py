@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -27,7 +28,7 @@ load_dotenv(ROOT / ".env")
 
 import duckdb
 import httpx2
-from openai import OpenAI
+from openai import OpenAI, RateLimitError
 
 from ..database import get_connection
 from ..schemas.models import (
@@ -508,6 +509,25 @@ Guidelines:
 """
 
 
+class ModelUnavailable(Exception):
+    """No language model can answer now. The built-in answers can still be used."""
+
+
+_groq_paused_until = 0.0
+
+
+def _pause_groq(exc: Exception) -> None:
+    """Stop asking Groq for a while, so that not every question waits for the same failure."""
+    global _groq_paused_until
+    seconds = 30.0
+    if isinstance(exc, RateLimitError):
+        try:
+            seconds = float(exc.response.headers.get("retry-after", 60))
+        except ValueError:
+            seconds = 60.0
+    _groq_paused_until = time.monotonic() + min(max(seconds, 1.0), 3600.0)
+
+
 def _get_groq_client() -> OpenAI | None:
     if not GROQ_API_KEY:
         return None
@@ -515,6 +535,7 @@ def _get_groq_client() -> OpenAI | None:
         base_url=GROQ_BASE_URL,
         api_key=GROQ_API_KEY,
         timeout=httpx2.Timeout(8.0, connect=3.5),
+        max_retries=1,
     )
 
 
@@ -529,7 +550,7 @@ def _get_ollama_client() -> OpenAI:
 def is_local_ollama_ready(model: str = OLLAMA_MODEL) -> bool:
     """Check if the local Ollama instance is running and has the model available."""
     try:
-        resp = httpx2.get(f"http://localhost:11434/api/tags", timeout=1.0)
+        resp = httpx2.get(OLLAMA_BASE_URL.removesuffix("/").removesuffix("/v1") + "/api/tags", timeout=1.0)
         if resp.status_code == 200:
             models = resp.json().get("models", [])
             model_names = [m.get("name", "") for m in models]
@@ -540,8 +561,8 @@ def is_local_ollama_ready(model: str = OLLAMA_MODEL) -> bool:
 
 
 def is_online_llm_ready() -> bool:
-    """Check if online Groq credentials are configured."""
-    return bool(GROQ_API_KEY)
+    """Check if Groq is configured and has not just failed or reached its limit."""
+    return bool(GROQ_API_KEY) and time.monotonic() >= _groq_paused_until
 
 
 def is_agentic_rag_ready() -> bool:
@@ -565,7 +586,7 @@ def call_rag_llm(
     1. Primary (Online): Groq Cloud (fast inference ~400 t/s).
     2. Fallback (Offline): Local Ollama on CPU if network fails or offline.
     """
-    groq_client = _get_groq_client()
+    groq_client = _get_groq_client() if is_online_llm_ready() else None
     if groq_client:
         try:
             return groq_client.chat.completions.create(
@@ -580,7 +601,10 @@ def call_rag_llm(
                 "Online LLM provider (%s) unavailable or network failed (%s). Falling back to local Ollama (%s)...",
                 GROQ_MODEL, exc, OLLAMA_MODEL,
             )
+            _pause_groq(exc)
 
+    if not is_local_ollama_ready():
+        raise ModelUnavailable('Neither Groq nor a local Ollama model can answer now.')
     ollama_client = _get_ollama_client()
     return ollama_client.chat.completions.create(
         model=OLLAMA_MODEL,
@@ -886,6 +910,8 @@ def _model_plan(query: str) -> dict[str, Any]:
         sql_match = re.search(r"(?:SELECT|WITH)\s+.+?;?", plan_text, re.IGNORECASE | re.DOTALL)
         if sql_match:
             return {"action": "sql", "sql": sql_match.group(0).strip()}
+    except ModelUnavailable:
+        raise
     except Exception as exc:
         logger.error("Planning failed: %s", exc)
     return {"action": "title_search", "search_query": query}
@@ -1018,7 +1044,7 @@ def _synthesis_payload(evidence: _Evidence) -> dict[str, Any]:
 
 def _write_answer(evidence: _Evidence, payload: dict[str, Any], online_tokens: int, **options: Any) -> Any:
     """Call the model for the answer. online_tokens is the length limit when Groq is configured."""
-    max_tokens = 45 if evidence.is_all else online_tokens if GROQ_API_KEY else 110
+    max_tokens = 45 if evidence.is_all else online_tokens if is_online_llm_ready() else 110
     return call_rag_llm(
         messages=[
             {"role": "system", "content": SYNTHESIS_SYSTEM_PROMPT},
@@ -1086,8 +1112,12 @@ def stream_agentic_rag(query: str, request_id: str | None = None) -> Iterator[st
         return
 
     evidence = _Evidence(query)
-    for message in _gather_evidence(evidence):
-        yield _sse("status", message=message)
+    try:
+        for message in _gather_evidence(evidence):
+            yield _sse("status", message=message)
+    except ModelUnavailable as exc:
+        yield _sse("error", message=str(exc))
+        return
 
     # Sent before the answer so the page can show the sources immediately.
     yield _sse(
@@ -1106,13 +1136,16 @@ def stream_agentic_rag(query: str, request_id: str | None = None) -> Iterator[st
 
     if not evidence.empty_year_message:
         payload = _synthesis_payload(evidence)
+        written = False
         try:
             for chunk in _write_answer(evidence, payload, online_tokens=300, stream=True):
                 content = chunk.choices[0].delta.content or ""
                 if content:
+                    written = True
                     yield _sse("token", token=content)
         except Exception as exc:
             logger.error("Streaming synthesis error: %s", exc)
-            yield _sse("token", token=" The answer stopped early. Please try again.")
+            yield _sse("token", token=" The answer stopped early. Please try again." if written else
+                       "The records below were found, but no answer could be written. Please try again later.")
 
     yield _sse("done")

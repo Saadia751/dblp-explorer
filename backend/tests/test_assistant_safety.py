@@ -15,6 +15,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import duckdb
+import httpx2
+import openai
 import openpyxl
 from fastapi.testclient import TestClient
 
@@ -302,6 +304,33 @@ class AnswerContext(unittest.TestCase):
                         self.assertEqual(payload['rows_shown'], shown)
                         self.assertEqual(payload.get('total_matching_rows'), total)
 
+
+
+class ModelLimit(unittest.TestCase):
+    def setUp(self):
+        agentic_rag._groq_paused_until = 0.0
+        self.addCleanup(setattr, agentic_rag, '_groq_paused_until', 0.0)
+
+    def test_a_reached_limit_uses_the_built_in_answers_and_is_not_asked_again(self):
+        calls = []
+
+        def limited(**kwargs):
+            calls.append(kwargs)
+            response = httpx2.Response(429, headers={'retry-after': '864'}, request=httpx2.Request('POST', 'http://model'))
+            raise openai.RateLimitError('limit reached', response=response, body=None)
+
+        model = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=limited)))
+        question = {'query': 'Can you summarize everything interesting here'}
+        with patch.object(agentic_rag, 'GROQ_API_KEY', 'test'), \
+             patch.object(agentic_rag, '_get_groq_client', return_value=model), \
+             patch.object(agentic_rag, 'is_local_ollama_ready', return_value=False), \
+             patch.object(agentic_rag, '_concept_plan', return_value=None), TestClient(app) as client:
+            events = [json.loads(line[6:]) for line in client.post('/api/assistant/query/stream', json=question).text.split('\n') if line]
+            answer = client.post('/api/assistant/query', json=question).json()
+        self.assertEqual(events[-1]['type'], 'error')
+        self.assertNotIn('init', [event['type'] for event in events])
+        self.assertEqual(answer['limitation_code'], 'no_supported_route')
+        self.assertEqual(len(calls), 1)
 
 
 class SharedSteps(unittest.TestCase):
