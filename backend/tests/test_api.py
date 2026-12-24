@@ -9,6 +9,7 @@ import duckdb
 from fastapi.testclient import TestClient
 from backend.app.main import app
 from backend.app.services import agentic_rag
+from backend.app.services.analytics import completed_year
 from backend.app.services.duckdb import clear_cache, query
 
 
@@ -204,6 +205,18 @@ class IntelligenceAPI(TestCase):
         self.assertEqual(d['authors'], 1)
         self.assertEqual(d['average_authors_per_paper'], 1)
         self.assertEqual(rows[0]['publications'], 0)
+
+    def test_a_partly_recorded_year_is_not_complete(self):
+        # One paper is dated end+1, half of the two in the year before, so a later clock changes nothing.
+        self.assertEqual(self.get('/api/overview')['last_complete_year'], self.end)
+        with patch('backend.app.services.analytics.date') as clock:
+            clock.today.return_value = date(self.end + 2, 1, 5)
+            self.assertEqual(completed_year(), self.end)
+
+    def test_growth_can_require_earlier_papers(self):
+        d = self.get('/api/venues/growth?minimum_recent=1&minimum_historical=1')
+        self.assertEqual([r['id'] for r in d['items']], [1])
+        self.assertEqual(d['minimum_historical'], 1)
 
     def test_live_insights(self):
         d = self.get('/api/insights')

@@ -92,6 +92,7 @@ class GrowthPage(BaseModel):
     recent_end: int
     historical_end: int
     minimum_recent: int
+    minimum_historical: int = 0
     methodology: str
 
 

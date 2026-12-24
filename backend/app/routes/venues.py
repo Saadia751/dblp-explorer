@@ -22,8 +22,9 @@ def search(q: str = Query(min_length=2, max_length=120), limit: int = Query(20, 
 @router.get('/growth', response_model=GrowthPage)
 def growth(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0, le=10000000),
            sort: Literal['growth_rate', 'recent_publications', 'historical_publications', 'name'] = 'growth_rate',
-           order: Literal['asc', 'desc'] = 'desc', minimum_recent: int = Query(10, ge=1, le=1000)):
-    return growth_page('venues', limit, offset, sort, order, minimum_recent)
+           order: Literal['asc', 'desc'] = 'desc', minimum_recent: int = Query(10, ge=1, le=1000),
+           minimum_historical: int = Query(0, ge=0, le=100000)):
+    return growth_page('venues', limit, offset, sort, order, minimum_recent, minimum_historical)
 
 
 @router.get('/trends')

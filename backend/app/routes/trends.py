@@ -4,7 +4,7 @@ from ..schemas.models import (
     PublicationGrowthPoint, PublicationTypeTimelinePoint
 )
 from ..services.duckdb import query
-from ..services.analytics import activity
+from ..services.analytics import activity, completed_year
 
 router = APIRouter(prefix='/api', tags=['Trends'])
 
@@ -18,6 +18,7 @@ def overview():
         (SELECT AVG(publication_count) FROM publication_year_stats) AS average_publications_per_year FROM publication_authors''')[0]
     result = dict(rows[0], **metrics)
     result['active_years'] = (result['last_year'] - result['first_year'] + 1) if result['first_year'] is not None else 0
+    result['last_complete_year'] = completed_year()
     return result
 
 
