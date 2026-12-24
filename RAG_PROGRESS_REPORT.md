@@ -2,7 +2,7 @@
 
 **Status:** Active  
 **Updated:** October 10, 2026  
-**Reference benchmark:** DBLP-QA (Neekhra, Nilles, & Schenkel, SCOLIA '26)
+**Reference benchmark:** [DBLP-QA](https://ceur-ws.org/Vol-4187/short-06.pdf) (Neekhra, Nilles, & Schenkel, SCOLIA '26)
 
 ## Current status
 

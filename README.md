@@ -101,5 +101,13 @@ python -m unittest backend.tests.test_api backend.tests.test_assistant_safety ba
 
 These use small made-up databases. The other test files need the full database.
 
+## Reference
+
+The title search is measured on DBLP-QA, a set of 50 questions from:
+
+> A. Neekhra, M. Nilles, R. Schenkel. *RAGScholar & DBLP-QA: Explainable Retrieval Augmented Scientific QA on dblp with Source-Attributed Answers and a Benchmark Dataset.* SCOLIA 2026, CEUR Workshop Proceedings, vol. 4187, pp. 62–70. [ceur-ws.org/Vol-4187/short-06.pdf](https://ceur-ws.org/Vol-4187/short-06.pdf) (CC BY 4.0)
+
+Results: [reports/RAG_PROGRESS_REPORT.md](reports/RAG_PROGRESS_REPORT.md).
+
 ## 🛡️ License
 [MIT](LICENSE)

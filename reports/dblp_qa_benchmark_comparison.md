@@ -2,7 +2,7 @@
 
 ## Executive Summary
 
-We executed an empirical benchmark using the exact test set and metrics from the paper **"RAGScholar & DBLP-QA: Explainable Retrieval Augmented Scientific QA on dblp with Source-Attributed Answers and a Benchmark Dataset"** (Neekhra, Nilles, & Schenkel, SCOLIA '26).
+We executed an empirical benchmark using the exact test set and metrics from the paper **["RAGScholar & DBLP-QA: Explainable Retrieval Augmented Scientific QA on dblp with Source-Attributed Answers and a Benchmark Dataset"](https://ceur-ws.org/Vol-4187/short-06.pdf)** (Neekhra, Nilles, & Schenkel, SCOLIA '26).
 
 We evaluated:
 1. **The 50 official DBLP-QA questions** against our local hybrid retriever (`backend/app/services/title_retrieval.py` with 8.73M titles in Faiss HNSW + SQLite FTS5).
