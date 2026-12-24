@@ -83,23 +83,21 @@ def collaboration(author_id: int | None = Query(None, ge=1), limit: int = Query(
         COALESCE(t.collaborators, 0) AS collaborators FROM author_stats a LEFT JOIN totals t USING(author_id)
         WHERE a.author_id IN ({marks}) ORDER BY a.author_id''', ids * 3)
     matching = rows[0]['matching'] if rows else 0
-    return dict(center_id=str(center['author_id']), nodes=nodes,
-                edges=[dict(source=str(author_id), target=str(r['author_id']), weight=r['weight']) for r in rows],
-                matching_collaborators=matching, truncated=matching > len(rows), start_year=start_year, end_year=end_year)
 
-    # Retrieve all ties between the selected nodes (induced subgraph)
-    all_edges_sql = f'''
-    SELECT CAST(author1_id AS VARCHAR) AS source, CAST(author2_id AS VARCHAR) AS target, weight
-    FROM author_collaboration
-    WHERE author1_id IN ({marks}) AND author2_id IN ({marks}) AND weight >= ?
-    '''
-    subgraph_edges = query(all_edges_sql, ids + ids + (min_weight,))
-    edge_pairs = {(e['source'], e['target']) for e in subgraph_edges} | {(e['target'], e['source']) for e in subgraph_edges}
-    for r in rows:
-        s, t = str(author_id), str(r['author_id'])
-        if (s, t) not in edge_pairs:
-            subgraph_edges.append(dict(source=s, target=t, weight=r['weight']))
-            edge_pairs.add((s, t))
+    # Papers the coauthors wrote with each other, counted over the same years as the ties to the center
+    others = ids[1:]
+    marks = ','.join('?' for _ in others)
+    subgraph_edges = [dict(source=str(author_id), target=str(r['author_id']), weight=r['weight']) for r in rows]
+    if len(others) > 1 and (start_year is not None or end_year is not None):
+        subgraph_edges += query(f'''SELECT CAST(a.author_id AS VARCHAR) AS source, CAST(b.author_id AS VARCHAR) AS target, COUNT(*) AS weight
+            FROM publication_authors a JOIN publication_authors b USING(publication_id) JOIN publications p USING(publication_id)
+            WHERE a.author_id IN ({marks}) AND b.author_id IN ({marks}) AND a.author_id < b.author_id AND p.year BETWEEN ? AND ?
+            GROUP BY a.author_id, b.author_id HAVING COUNT(*) >= ? ORDER BY a.author_id, b.author_id''',
+            others * 2 + (start_year or 1800, end_year or 2100, min_weight))
+    elif len(others) > 1:
+        subgraph_edges += query(f'''SELECT CAST(author1_id AS VARCHAR) AS source, CAST(author2_id AS VARCHAR) AS target, weight
+            FROM author_collaboration WHERE author1_id IN ({marks}) AND author2_id IN ({marks}) AND weight >= ?
+            ORDER BY author1_id, author2_id''', others * 2 + (min_weight,))
 
     # Compute network intelligence: communities, centrality, PageRank, bridge detection
     enriched_nodes, communities, bridge_ids = compute_network_intelligence(nodes, subgraph_edges, str(author_id))

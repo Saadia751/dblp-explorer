@@ -192,6 +192,24 @@ class IntelligenceAPI(TestCase):
         self.assertEqual(empty['edges'], [])
         self.assertEqual(len(empty['nodes']), 1)
 
+    def test_graph_links_coauthors_with_each_other(self):
+        with duckdb.connect(str(self.path)) as db:
+            db.execute('INSERT INTO author_collaboration VALUES (2,3,1)')
+            db.execute('INSERT INTO publication_authors VALUES (4,2)')
+        clear_cache()
+        try:
+            link = {'source': '2', 'target': '3', 'weight': 1}
+            g = self.get('/api/collaboration?author_id=1')
+            self.assertIn(link, g['edges'])
+            self.assertEqual(sum(group['size'] for group in g['communities']), len(g['nodes']))
+            self.assertIn(link, self.get(f'/api/collaboration?author_id=1&start_year={self.end}&end_year={self.end}')['edges'])
+            self.assertNotIn(link, self.get(f'/api/collaboration?author_id=1&end_year={self.start}')['edges'])
+        finally:
+            with duckdb.connect(str(self.path)) as db:
+                db.execute('DELETE FROM author_collaboration WHERE author1_id = 2')
+                db.execute('DELETE FROM publication_authors WHERE publication_id = 4 AND author_id = 2')
+            clear_cache()
+
     def test_isolated_researcher(self):
         g = self.get('/api/collaboration?author_id=4')
         self.assertEqual(len(g['nodes']), 1)

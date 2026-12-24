@@ -11,7 +11,7 @@ router = APIRouter(prefix='/api/data-quality', tags=['Data Quality & Trust'])
 FORMULAS = [
     MetricFormulaDoc(
         metric_id="momentum_score",
-        name="Research Momentum Score",
+        name="Momentum score",
         formula=r"\text{Momentum} = 100 \cdot \frac{P_{\text{recent}} - P_{\text{hist}}}{P_{\text{hist}} + 8} \times \ln(P_{\text{recent}} + 1) \times S \times \left(1 + \min(0.4,\ 0.02 \cdot C_{\text{recent}})\right)",
         inputs=[
             "P_recent: publications from 2016 to 2025",
@@ -26,7 +26,7 @@ FORMULAS = [
     ),
     MetricFormulaDoc(
         metric_id="similarity_index",
-        name="Researcher Similarity Score",
+        name="Similarity between researchers",
         formula=r"\text{Sim}(A, B) = 0.40 \cdot \cos(\vec{T}_A, \vec{T}_B) + 0.25 \cdot \frac{|V_A \cap V_B|}{|V_A|} + 0.20 \cdot N(A, B) + 0.15 \cdot \max\left(0,\ 1 - \frac{|S_A - S_B|}{25}\right)",
         inputs=[
             "T: publications per topic, using this project's title-based topics",
@@ -41,14 +41,14 @@ FORMULAS = [
     ),
     MetricFormulaDoc(
         metric_id="centrality_bridge",
-        name="Network Centrality & Bridge Detection",
+        name="People who link groups",
         formula=r"C_B(v) = \sum_{s \neq v \neq t} \frac{\sigma_{st}(v)}{\sigma_{st}}",
         inputs=[
-            "Geodesic shortest paths between all author nodes in the induced collaboration subgraph"
+            "Shortest paths between all people shown in the network"
         ],
-        interpretation="Nodes with high betweenness centrality act as structural bridges connecting otherwise isolated scientific communities.",
-        baseline="Normalized by $(N-1)(N-2)/2$ for the active ego-network.",
-        limitations="Calculated on subgraphs of up to 500 nodes for responsive client performance.",
+        interpretation="Marks people in a network who are on many of the shortest paths between others and have coauthors in more than one group.",
+        baseline="Compared with the average of the people shown.",
+        limitations="Covers only the people shown, 500 at most, so another selection can give another result.",
         confidence_level="Exact for the displayed graph"
     )
 ]
