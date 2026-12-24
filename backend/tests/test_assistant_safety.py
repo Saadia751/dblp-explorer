@@ -270,6 +270,10 @@ class AnswerContext(unittest.TestCase):
             agentic_rag.ask_agentic_rag('How many papers in 2020?')
         self.assertEqual(json.loads(sent[1])['executed_sql'], sql)
 
+    def test_title_search_results_are_not_presented_as_a_count(self):
+        payload = agentic_rag._evidence_payload('question', [{'title': 'A'}] * 10, [])
+        self.assertIn('unknown', payload['search_note'])
+
     def test_answer_step_knows_a_list_was_cut(self):
         with TemporaryDirectory() as folder:
             database = Path(folder) / 'many.duckdb'

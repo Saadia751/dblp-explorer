@@ -786,6 +786,10 @@ def _all_papers_plan(query: str, year_filter: dict[str, int | str] | None) -> tu
     return True, topic, f"{topic} {year_filter['description']}" if year_filter else topic
 
 
+SEARCH_NOTE = ("These are only the best matches of a title search. The number of matching papers in the database "
+               "is unknown. If asked how many there are, say that this search cannot count them.")
+
+
 def _evidence_payload(query: str, rows: list[dict[str, Any]],
                       calculations: list[AssistantCalculation]) -> dict[str, Any]:
     """Give the answer step the rows and the query behind them, so a bare count keeps its meaning."""
@@ -797,6 +801,8 @@ def _evidence_payload(query: str, rows: list[dict[str, Any]],
         total = _total_matching_rows(sql) if len(rows) > 1 else None
         if total is not None:
             payload["total_matching_rows"] = total
+    else:
+        payload["search_note"] = SEARCH_NOTE
     return payload
 
 
@@ -1002,6 +1008,7 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
                 "user_question": query,
                 "retrieved_abstract_documents": context_docs,
                 "bibliographic_metadata": evidence_rows[:6],
+                "search_note": SEARCH_NOTE,
             }
         else:
             synthesis_payload = _evidence_payload(query, evidence_rows, calculations)
@@ -1246,6 +1253,7 @@ def stream_agentic_rag(query: str, request_id: str | None = None):
                 "user_question": query,
                 "retrieved_abstract_documents": context_docs,
                 "bibliographic_metadata": evidence_rows[:6],
+                "search_note": SEARCH_NOTE,
             }
         else:
             synthesis_payload = _evidence_payload(query, evidence_rows, calculations)
