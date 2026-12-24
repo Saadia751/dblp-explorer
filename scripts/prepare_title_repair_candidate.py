@@ -98,7 +98,7 @@ def prepare(source, xml, dtd, output, batch_size=250000):
         db.execute("""CREATE TABLE _candidate_title_changes (
             publication_id BIGINT PRIMARY KEY, db_key VARCHAR, old_title VARCHAR, new_title VARCHAR)""")
         initial = db.execute("""SELECT count(*),count(*) FILTER(WHERE length(trim(title))>0),
-            count(*) FILTER(WHERE title IS NULL OR length(trim(title))=0) FROM publications""").fetchone()
+            count(*) FILTER(WHERE title IS NULL OR length(trim(title))=0) FROM publications""").fetchall()[0]
         seen = 0
         author_differences = 0
         author_examples = []
@@ -111,14 +111,14 @@ def prepare(source, xml, dtd, output, batch_size=250000):
                     OR r.db_key IS DISTINCT FROM b.db_key OR p.type IS DISTINCT FROM b.type
                     OR p.year IS DISTINCT FROM b.year)
                     FROM repair_batch b LEFT JOIN publications p USING(publication_id)
-                    LEFT JOIN raw_publications r ON b.publication_id=r.id""").fetchone()
+                    LEFT JOIN raw_publications r ON b.publication_id=r.id""").fetchall()[0]
                 if matched != len(batch) or invalid:
                     raise ValueError("XML publication IDs/keys/types/years do not match the active database")
                 db.execute("""INSERT INTO _candidate_title_changes
                     SELECT b.publication_id,b.db_key,p.title,b.title FROM repair_batch b
                     JOIN publications p USING(publication_id) WHERE p.title IS DISTINCT FROM b.title""")
                 author_differences += db.execute("""SELECT count(*) FROM repair_batch b
-                    JOIN raw_publications r ON b.publication_id=r.id WHERE r.authors IS DISTINCT FROM b.authors""").fetchone()[0]
+                    JOIN raw_publications r ON b.publication_id=r.id WHERE r.authors IS DISTINCT FROM b.authors""").fetchall()[0][0]
                 if len(author_examples)<10:
                     author_examples.extend(db.execute("""SELECT b.publication_id,b.db_key,r.authors,b.authors
                         FROM repair_batch b JOIN raw_publications r ON b.publication_id=r.id
@@ -146,7 +146,7 @@ def prepare(source, xml, dtd, output, batch_size=250000):
             db.execute("""UPDATE raw_publications SET title=c.new_title FROM _candidate_title_changes c
                 WHERE raw_publications.id=c.publication_id""")
             mismatch = db.execute("""SELECT count(*) FROM publications p JOIN raw_publications r
-                ON p.publication_id=r.id WHERE p.title IS DISTINCT FROM r.title""").fetchone()[0]
+                ON p.publication_id=r.id WHERE p.title IS DISTINCT FROM r.title""").fetchall()[0][0]
             if mismatch:
                 raise ValueError("Candidate normalized/raw title mismatch")
             db.execute("COMMIT")
@@ -154,11 +154,11 @@ def prepare(source, xml, dtd, output, batch_size=250000):
             db.execute("ROLLBACK")
             raise
         final = db.execute("""SELECT count(*),count(*) FILTER(WHERE length(trim(title))>0),
-            count(*) FILTER(WHERE title IS NULL OR length(trim(title))=0) FROM publications""").fetchone()
+            count(*) FILTER(WHERE title IS NULL OR length(trim(title))=0) FROM publications""").fetchall()[0]
         report.update({"state":"candidate_review_only", "xml_records_compared":seen,
             "before":{"publications":initial[0],"eligible_titles":initial[1],"empty_title_exclusions":initial[2]},
             "after":{"publications":final[0],"eligible_titles":final[1],"empty_title_exclusions":final[2]},
-            "changed_titles":db.execute("SELECT count(*) FROM _candidate_title_changes").fetchone()[0],
+            "changed_titles":db.execute("SELECT count(*) FROM _candidate_title_changes").fetchall()[0][0],
             "title_change_examples":db.execute("SELECT * FROM _candidate_title_changes ORDER BY publication_id LIMIT 12").fetchall(),
             "source_author_string_differences":author_differences, "author_difference_examples":author_examples,
             "stale_derived_tables":"All title-dependent classifications, summaries, narratives and legacy embeddings require review/rebuild. Candidate is not approved for activation.",

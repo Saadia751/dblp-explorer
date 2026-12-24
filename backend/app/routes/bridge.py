@@ -48,13 +48,13 @@ def find_bridge(
     for _ in range(max_hops):
         if not frontier:
             break
-        frontier_ids = tuple(frontier)
-        marks = ','.join('?' for _ in frontier_ids)
-        edge_rows = query(f'''SELECT author1_id AS source, author2_id AS target, weight
+        # One list parameter: with thousands of separate values DuckDB 2 takes over a minute.
+        edge_rows = query('''WITH frontier AS (SELECT unnest(?::BIGINT[]) AS id)
+            SELECT author1_id AS source, author2_id AS target, weight
             FROM author_collaboration
-            WHERE author1_id IN ({marks}) OR author2_id IN ({marks})
-            ORDER BY weight DESC
-            LIMIT 10000''', frontier_ids + frontier_ids)
+            WHERE author1_id IN (SELECT id FROM frontier) OR author2_id IN (SELECT id FROM frontier)
+            ORDER BY weight DESC, author1_id, author2_id
+            LIMIT 10000''', (tuple(sorted(frontier)),))
         next_frontier: set[int] = set()
         for edge in edge_rows:
             left, right = edge['source'], edge['target']

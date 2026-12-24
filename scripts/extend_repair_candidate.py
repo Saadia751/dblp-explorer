@@ -74,7 +74,7 @@ def stage_author_changes(db, xml, dtd, batch_size=100000):
         try:
             invalid = db.execute('''SELECT count(*) FROM author_repair_batch b
                 LEFT JOIN raw_publications r ON b.publication_id=r.id
-                WHERE r.id IS NULL OR r.db_key IS DISTINCT FROM b.db_key OR r.authors IS DISTINCT FROM b.old_authors''').fetchone()[0]
+                WHERE r.id IS NULL OR r.db_key IS DISTINCT FROM b.db_key OR r.authors IS DISTINCT FROM b.old_authors''').fetchall()[0][0]
             if invalid:
                 raise ValueError('Original XML author extraction does not match candidate raw records')
             db.execute('INSERT INTO _candidate_raw_author_changes SELECT * FROM author_repair_batch')
@@ -92,7 +92,7 @@ def stage_author_changes(db, xml, dtd, batch_size=100000):
                 print(f'Inspected author extraction on {seen:,} publications', flush=True)
     if batch:
         flush()
-    if seen != db.execute('SELECT count(*) FROM publications').fetchone()[0]:
+    if seen != db.execute('SELECT count(*) FROM publications').fetchall()[0][0]:
         raise ValueError('XML/publication record count mismatch')
     db.execute('''CREATE TABLE _candidate_author_name_variants(
         old_name VARCHAR, decoded_name VARCHAR, occurrences BIGINT)''')
@@ -104,7 +104,7 @@ def stage_author_changes(db, xml, dtd, batch_size=100000):
         db.unregister('name_variants_batch')
     del variants, packed
     invalid = db.execute('''SELECT count(*) FROM _candidate_author_name_variants v
-        LEFT JOIN authors a ON v.old_name=a.name WHERE a.author_id IS NULL''').fetchone()[0]
+        LEFT JOIN authors a ON v.old_name=a.name WHERE a.author_id IS NULL''').fetchall()[0][0]
     if invalid:
         raise ValueError('Source name mapping has no existing author ID')
     db.execute('''CREATE TABLE _candidate_author_changes AS
@@ -123,11 +123,11 @@ def stage_author_changes(db, xml, dtd, batch_size=100000):
         SELECT name AS decoded_name, list(author_id ORDER BY author_id) AS author_ids, count(*) AS id_count
         FROM authors GROUP BY name HAVING count(*)>1''')
     return {'xml_records_inspected':seen,
-        'changed_raw_author_strings':db.execute('SELECT count(*) FROM _candidate_raw_author_changes').fetchone()[0],
-        'changed_author_names':db.execute("SELECT count(*) FROM _candidate_author_changes WHERE disposition='decoded'").fetchone()[0],
-        'ambiguous_author_ids_preserved':db.execute("SELECT count(*) FROM _candidate_author_changes WHERE disposition='ambiguous_preserved'").fetchone()[0],
-        'collision_name_groups':db.execute('SELECT count(*) FROM _candidate_author_name_collisions').fetchone()[0],
-        'collision_author_ids':db.execute('SELECT coalesce(sum(id_count),0) FROM _candidate_author_name_collisions').fetchone()[0]}
+        'changed_raw_author_strings':db.execute('SELECT count(*) FROM _candidate_raw_author_changes').fetchall()[0][0],
+        'changed_author_names':db.execute("SELECT count(*) FROM _candidate_author_changes WHERE disposition='decoded'").fetchall()[0][0],
+        'ambiguous_author_ids_preserved':db.execute("SELECT count(*) FROM _candidate_author_changes WHERE disposition='ambiguous_preserved'").fetchall()[0][0],
+        'collision_name_groups':db.execute('SELECT count(*) FROM _candidate_author_name_collisions').fetchall()[0][0],
+        'collision_author_ids':db.execute('SELECT coalesce(sum(id_count),0) FROM _candidate_author_name_collisions').fetchall()[0][0]}
 
 
 def rebuild_classifications(db):
@@ -193,7 +193,7 @@ def rebuild_classifications(db):
     db.execute('''UPDATE author_momentum SET explanation=
         'Legacy project momentum score; excluded from assistant evidence. Primary title-based project classification: '
         || coalesce(primary_topic,'information unavailable') || '.' ''')
-    return {'publication_topic_pairs':db.execute('SELECT count(*) FROM publication_topics').fetchone()[0],
+    return {'publication_topic_pairs':db.execute('SELECT count(*) FROM publication_topics').fetchall()[0][0],
         'classification_label':'title-based project classification',
         'rules':{'first_year':1970,'max_distinct_topics_per_publication':2,'topic_tie_break':'weight DESC, topic_id ASC',
                  'year_stats_range':[1970,2026],'growth_historical':'year < 2016','growth_recent':[2016,2025],
@@ -237,7 +237,7 @@ def extend(source, output, active, xml, dtd):
             db.execute('CHECKPOINT')
             report['corpus']=dict(zip(('publications','eligible_titles','empty_title_exclusions'),db.execute('''
                 SELECT count(*),count(*) FILTER(WHERE length(trim(title))>0),
-                count(*) FILTER(WHERE title IS NULL OR length(trim(title))=0) FROM publications''').fetchone()))
+                count(*) FILTER(WHERE title IS NULL OR length(trim(title))=0) FROM publications''').fetchall()[0]))
             report['author_examples']=db.execute("SELECT author_id,old_name,new_name FROM _candidate_author_changes WHERE disposition='decoded' ORDER BY author_id LIMIT 10").fetchall()
             report['collision_examples']=db.execute('SELECT * FROM _candidate_author_name_collisions ORDER BY decoded_name LIMIT 10').fetchall()
         if sha256(active)!=active_hash or sha256(source)!=previous['candidate_sha256']:

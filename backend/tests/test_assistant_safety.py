@@ -50,6 +50,17 @@ class AssistantSql(unittest.TestCase):
             self.assertTrue(error)
             self.assertNotIn(SECRET, error)
 
+    def test_writes_inside_with_are_rejected_before_running(self):
+        for write in ('DELETE FROM publications RETURNING *', "COPY publications TO 'x.csv'",
+                      'INSERT INTO publications(publication_id) VALUES (3) RETURNING *',
+                      'UPDATE publications SET year = 1 RETURNING *'):
+            with self.subTest(write=write):
+                self.assertEqual(execute_safe_sql(f'WITH changed AS ({write}) SELECT 1'),
+                                 ([], 'Only a single read-only SELECT statement is permitted.'))
+        rows, error = execute_safe_sql('WITH RECURSIVE n AS (SELECT 1 AS i UNION ALL SELECT i + 1 FROM n WHERE i < 3) SELECT i FROM n')
+        self.assertIsNone(error)
+        self.assertEqual(len(rows), 3)
+
     def test_files_cannot_be_read(self):
         for sql in (
             f"SELECT content FROM read_text('{self.file}')",

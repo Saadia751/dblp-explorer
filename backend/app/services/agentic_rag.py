@@ -296,7 +296,7 @@ def _fetch_all_topic_papers(term: str, limit: int = 150,
                     FROM publications p
                     LEFT JOIN venues v ON p.venue_id = v.venue_id
                     WHERE p.publication_id IN ({placeholders}){year_clause}
-                    ORDER BY p.year DESC NULLS LAST
+                    ORDER BY p.year DESC NULLS LAST, p.publication_id DESC
                     LIMIT ?
                 """, [*year_params, limit]).fetchall()
                 return [
@@ -596,6 +596,7 @@ ASSISTANT_TABLES = frozenset({
     "publications", "authors", "publication_authors", "venues", "topics", "publication_topics",
 })
 _ALLOWED_TABLE_FUNCTIONS = frozenset({"unnest", "range", "generate_series"})
+_READ_NODES = frozenset({"SELECT_NODE", "SET_OPERATION_NODE", "RECURSIVE_CTE_NODE", "CTE_NODE"})
 _BLOCKED_FUNCTIONS = frozenset({"current_setting", "getenv"})
 
 
@@ -622,6 +623,9 @@ def _sql_violation(db: duckdb.DuckDBPyConnection, sql: str) -> str | None:
     named, common = set(), set()
     for node in _sql_nodes(tree["statements"]):
         kind = node.get("type")
+        # DuckDB 2 allows DELETE, INSERT and COPY inside a WITH clause.
+        if isinstance(kind, str) and kind.endswith("_NODE") and kind not in _READ_NODES:
+            return "Only a single read-only SELECT statement is permitted."
         if kind == "SHOW_REF":
             return "System tables and settings are not available."
         if kind == "BASE_TABLE":

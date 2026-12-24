@@ -39,7 +39,9 @@ def query(sql: str, params: tuple[Any, ...] = ()) -> list[dict]:
         timer.daemon = True
         timer.start()
         try:
-            result = db.execute(sql, params)
+            # Tuples keep the cache key hashable; DuckDB reads lists as arrays.
+            values = [list(value) if isinstance(value, tuple) else value for value in params]
+            result = db.execute(sql, values)
             names = [col[0] for col in result.description]
             rows = [dict(zip(names, row)) for row in result.fetchall()]
         finally:

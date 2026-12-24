@@ -25,7 +25,7 @@ def verify(candidate, check_xml=True):
     with closing(duckdb.connect(str(candidate),read_only=True,config={'memory_limit':'6GB','threads':'6'})) as db:
         db.execute("ATTACH '"+str(source).replace("'","''")+"' AS original (READ_ONLY)")
         def check(name,sql):
-            t=perf_counter();count=db.execute(sql).fetchone()[0]
+            t=perf_counter();count=db.execute(sql).fetchall()[0][0]
             result['checks'][name]={'unexpected_rows':count,'seconds':perf_counter()-t}
             print(name,count,flush=True)
         check('publication_changes','''SELECT count(*) FROM publications c FULL JOIN original.publications o USING(publication_id)
@@ -102,14 +102,14 @@ def verify(candidate, check_xml=True):
                 db.register('resolved_xml_batch',pa.Table.from_pylist(batch))
                 errors+=db.execute('''SELECT count(*) FROM resolved_xml_batch x LEFT JOIN raw_publications r ON x.publication_id=r.id
                     WHERE r.id IS NULL OR r.db_key IS DISTINCT FROM x.db_key OR r.authors IS DISTINCT FROM x.authors
-                    OR r.title IS DISTINCT FROM x.title''').fetchone()[0]
+                    OR r.title IS DISTINCT FROM x.title''').fetchall()[0][0]
                 db.unregister('resolved_xml_batch');batch.clear()
             with closing(source_rows(ROOT/'data/dblp.xml',ROOT/'data/dblp.dtd')) as parsed:
                 for row in parsed:
                     batch.append({k:row[k] for k in ('publication_id','db_key','title','authors')});seen+=1
                     if len(batch)>=500000:flush();print(f'Independent resolved XML check: {seen:,}',flush=True)
             if batch:flush()
-            errors+=seen!=db.execute('SELECT count(*) FROM publications').fetchone()[0]
+            errors+=seen!=db.execute('SELECT count(*) FROM publications').fetchall()[0][0]
             result['checks']['full_resolved_xml_titles_and_authors']={'unexpected_rows':errors,'records':seen}
     result['passed']=all(x['unexpected_rows']==0 for x in result['checks'].values())
     result['seconds']=perf_counter()-start

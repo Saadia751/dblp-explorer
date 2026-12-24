@@ -443,6 +443,13 @@ class IntelligenceAPI(TestCase):
         self.assertIn('degree_centrality', first_node)
         self.assertIn('pagerank', first_node)
 
+    def test_bridge_finds_the_shared_coauthor(self):
+        data = self.client.get('/api/bridge?source=2&target=3').json()
+        self.assertTrue(data['found'])
+        self.assertEqual([node['author_id'] for node in data['nodes']], [2, 1, 3])
+        self.assertEqual([link['shared_papers'] for link in data['links']], [2, 1])
+        self.assertFalse(self.client.get('/api/bridge?source=2&target=4').json()['found'])
+
     # Without this, a key in .env would send the questions to a real model.
     @patch.object(agentic_rag, 'is_agentic_rag_ready', return_value=False)
     def test_assistant_query_endpoint(self, _):
