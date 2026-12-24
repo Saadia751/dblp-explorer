@@ -20,9 +20,6 @@ LOG_FILE = BASE_DIR / "logs" / "parse.log"
 # SETTINGS
 # ============================================================
 
-MEMORY_LIMIT = "25GB"
-THREADS = 10
-
 BATCH_SIZE = 1_000_000
 
 
@@ -77,15 +74,6 @@ conn = duckdb.connect(
 )
 
 
-conn.execute(
-    f"SET memory_limit='{MEMORY_LIMIT}'"
-)
-
-conn.execute(
-    f"SET threads={THREADS}"
-)
-
-
 log("=" * 70)
 log("DBLP V4 PIPELINE (AUTHOR FIX)")
 log("=" * 70)
@@ -118,9 +106,11 @@ context = etree.iterparse(
     str(XML_FILE),
     events=("end",),
     tag=PUB_TYPES,
-    load_dtd=False,
-    resolve_entities=False,
-    no_network=True
+    # dblp.dtd (next to the XML) defines accented letters such as &uuml;
+    load_dtd=True,
+    resolve_entities=True,
+    no_network=True,
+    huge_tree=True
 )
 
 
@@ -136,6 +126,11 @@ authors = []
 count = 0
 
 start = time.time()
+
+
+def full_text(elem):
+    """Text of an element including nested markup, e.g. H<sub>2</sub>O."""
+    return " ".join("".join(elem.itertext()).split()) if elem is not None else ""
 
 
 def flush():
@@ -209,14 +204,7 @@ for _, elem in context:
     )
 
 
-    title = elem.findtext(
-        "title"
-    ) or ""
-
-
-    title = " ".join(
-        title.split()
-    )
+    title = full_text(elem.find("title"))
 
 
     year_text = elem.findtext(
@@ -232,13 +220,7 @@ for _, elem in context:
 
 
 
-    venue = (
-        elem.findtext("journal")
-        or
-        elem.findtext("booktitle")
-        or
-        ""
-    ).strip()
+    venue = full_text(elem.find("journal")) or full_text(elem.find("booktitle"))
 
 
 

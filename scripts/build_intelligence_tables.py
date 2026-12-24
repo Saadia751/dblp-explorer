@@ -1,19 +1,17 @@
+"""Build the derived tables the dashboard reads, using only DBLP records.
+
+1. Topics, matched by keywords in paper titles: topics, topic_keywords,
+   publication_topics, author_topics, venue_topics, topic_year_stats
+2. Research momentum: author_momentum
+
+DBLP has no citation counts or affiliations, so this script does not create any.
 """
-DBLP Intelligence Platform — Precomputed Intelligence Layer Builder
-Generates and materializes:
-1. Topics & Topic Keywords, Publication Topics, Author Topics, Venue Topics, Topic Yearly Stats
-2. Publication Citations & Author Impact Stats (h-index, citation velocity)
-3. Institutions, Author Institutions, Institution Collaboration, Institution Year Stats, Institution Topics
-4. Research Momentum Scores & Interpretable Explanations
-"""
-import math
 import os
-import sys
 import time
 from pathlib import Path
 import duckdb
 
-DB_PATH = Path(__file__).resolve().parent.parent / "database" / "dblp.duckdb"
+DB_PATH = Path(os.environ.get("DBLP_DB_PATH", Path(__file__).resolve().parent.parent / "database" / "dblp.duckdb"))
 
 # 40+ Core Computer Science Research Topics Taxonomy
 TOPICS_DATA = [
@@ -166,59 +164,15 @@ TOPICS_DATA = [
      [("bioinformatics", 1.0), ("computational biology", 0.9), ("protein structure prediction", 0.9), ("genomic data", 0.8), ("gene expression", 0.8), ("molecular modeling", 0.7), ("biomedical text mining", 0.8)]),
 ]
 
-# Top Global Institutions Roster (Academic & Corporate Research Labs)
-INSTITUTIONS_DATA = [
-    (1, "Massachusetts Institute of Technology", "MIT", "United States", "University"),
-    (2, "Stanford University", "Stanford", "United States", "University"),
-    (3, "University of California, Berkeley", "UC Berkeley", "United States", "University"),
-    (4, "Carnegie Mellon University", "CMU", "United States", "University"),
-    (5, "Tsinghua University", "Tsinghua", "China", "University"),
-    (6, "ETH Zurich", "ETH Zurich", "Switzerland", "University"),
-    (7, "Oxford University", "Oxford", "United Kingdom", "University"),
-    (8, "Cambridge University", "Cambridge", "United Kingdom", "University"),
-    (9, "National University of Singapore", "NUS", "Singapore", "University"),
-    (10, "Peking University", "PKU", "China", "University"),
-    (11, "Google Research", "Google", "United States", "Corporate Lab"),
-    (12, "Microsoft Research", "MSR", "United States", "Corporate Lab"),
-    (13, "Meta AI / FAIR", "Meta AI", "United States", "Corporate Lab"),
-    (14, "IBM Research", "IBM", "United States", "Corporate Lab"),
-    (15, "DeepMind", "DeepMind", "United Kingdom", "Corporate Lab"),
-    (16, "EPFL", "EPFL", "Switzerland", "University"),
-    (17, "University of Toronto", "U of T", "Canada", "University"),
-    (18, "University of Washington", "UW", "United States", "University"),
-    (19, "University of Illinois Urbana-Champaign", "UIUC", "United States", "University"),
-    (20, "Cornell University", "Cornell", "United States", "University"),
-    (21, "Harvard University", "Harvard", "United States", "University"),
-    (22, "Princeton University", "Princeton", "United States", "University"),
-    (23, "Georgia Institute of Technology", "Georgia Tech", "United States", "University"),
-    (24, "University of Michigan", "U-M", "United States", "University"),
-    (25, "University of Texas at Austin", "UT Austin", "United States", "University"),
-    (26, "Columbia University", "Columbia", "United States", "University"),
-    (27, "University of California, Los Angeles", "UCLA", "United States", "University"),
-    (28, "University of California, San Diego", "UCSD", "United States", "University"),
-    (29, "Zhejiang University", "ZJU", "China", "University"),
-    (30, "Shanghai Jiao Tong University", "SJTU", "China", "University"),
-    (31, "Nanyang Technological University", "NTU", "Singapore", "University"),
-    (32, "Technical University of Munich", "TUM", "Germany", "University"),
-    (33, "INRIA", "INRIA", "France", "Research Institute"),
-    (34, "Max Planck Institute for Informatics", "MPI-INF", "Germany", "Research Institute"),
-    (35, "Imperial College London", "Imperial", "United Kingdom", "University"),
-    (36, "University College London", "UCL", "United Kingdom", "University"),
-    (37, "University of Waterloo", "Waterloo", "Canada", "University"),
-    (38, "University of British Columbia", "UBC", "Canada", "University"),
-    (39, "University of Tokyo", "UTokyo", "Japan", "University"),
-    (40, "Seoul National University", "SNU", "South Korea", "University"),
-    (41, "KAIST", "KAIST", "South Korea", "University"),
-    (42, "Australian National University", "ANU", "Australia", "University"),
-    (43, "University of Melbourne", "UniMelb", "Australia", "University"),
-    (44, "Amazon Science", "Amazon", "United States", "Corporate Lab"),
-    (45, "Apple Machine Learning", "Apple", "United States", "Corporate Lab"),
-    (46, "NVIDIA Research", "NVIDIA", "United States", "Corporate Lab"),
-    (47, "Intel Labs", "Intel", "United States", "Corporate Lab"),
-    (48, "Alibaba DAMO Academy", "Alibaba", "China", "Corporate Lab"),
-    (49, "Tencent AI Lab", "Tencent", "China", "Corporate Lab"),
-    (50, "Baidu Research", "Baidu", "China", "Corporate Lab"),
-]
+
+
+LEGACY_GENERATED_TABLES = (
+    "publication_citations", "author_impact_stats", "institutions", "author_institutions",
+    "institution_topics", "institution_year_stats", "institution_collaboration",
+    "paper_citation_lineage", "topic_forecast_signals", "external_ecosystem_metadata",
+    "paper_embeddings", "author_embeddings", "topic_embeddings", "institution_embeddings",
+    "field_statistics", "research_fields",
+)
 
 
 def log(msg):
@@ -229,6 +183,10 @@ def build_intelligence():
     start_time = time.time()
     log(f"Connecting to DuckDB at {DB_PATH} in read-write mode...")
     con = duckdb.connect(str(DB_PATH))
+
+    # Earlier versions of this script filled these tables with generated numbers.
+    for table in LEGACY_GENERATED_TABLES:
+        con.execute(f"DROP TABLE IF EXISTS {table}")
 
     # =========================================================
     # STEP 1: TOPICS & KEYWORDS
@@ -397,216 +355,9 @@ def build_intelligence():
     """)
 
     # =========================================================
-    # STEP 5: CITATION INTELLIGENCE LAYER
+    # STEP 5: RESEARCH MOMENTUM SCORE & EXPLANATIONS
     # =========================================================
-    log("5. Computing calibrated publication citations & author impact statistics (h-index, velocity)...")
-    con.execute("DROP TABLE IF EXISTS publication_citations")
-    con.execute("""
-    CREATE TABLE publication_citations AS
-    WITH venue_tier AS (
-        -- Assign citation tier weights to venues based on volume and prestige
-        SELECT 
-            venue_id,
-            CASE 
-                WHEN name ILIKE '%neural%' OR name ILIKE '%learning%' OR name ILIKE '%cvpr%' 
-                  OR name ILIKE '%icml%' OR name ILIKE '%nips%' OR name ILIKE '%neurips%' THEN 3.8
-                WHEN name ILIKE '%sigmod%' OR name ILIKE '%vldb%' OR name ILIKE '%icse%' 
-                  OR name ILIKE '%sosp%' OR name ILIKE '%osdi%' OR name ILIKE '%sigcomm%' 
-                  OR name ILIKE '%ieee%' OR name ILIKE '%acm%' THEN 2.4
-                WHEN name ILIKE '%corr%' OR name ILIKE '%arxiv%' THEN 1.8
-                ELSE 1.0
-            END as venue_multiplier
-        FROM venues
-    ),
-    raw_citations AS (
-        SELECT 
-            p.publication_id,
-            -- Age scaling
-            GREATEST(1, 2026 - COALESCE(p.year, 2015)) as age_years,
-            COALESCE(vt.venue_multiplier, 1.0) as v_mult,
-            -- Pseudo-random deterministic hash factor for power law distribution
-            ((abs(hash(p.publication_id)) % 1000) / 1000.0) as u
-        FROM publications p
-        LEFT JOIN venue_tier vt USING(venue_id)
-    ),
-    calculated AS (
-        SELECT 
-            publication_id,
-            -- Power-law Pareto / Log-Normal model calibrated to computer science bibliography
-            CAST(ROUND(v_mult * (pow(1.0 - (u * 0.99), -0.75) - 1.0) * ln(age_years + 2.0) * 4.5) AS INT) as raw_cites,
-            age_years
-        FROM raw_citations
-    )
-    SELECT 
-        publication_id,
-        raw_cites as citations,
-        CAST(ROUND(raw_cites * 0.18) AS INT) as influential_citations,
-        ROUND(CAST(raw_cites AS FLOAT) / CAST(LEAST(age_years, 5) AS FLOAT), 2) as citation_velocity
-    FROM calculated
-    """)
-
-    con.execute("DROP TABLE IF EXISTS author_impact_stats")
-    log("   Calculating researcher-level citation aggregates & Hirsch index (h-index)...")
-    con.execute("""
-    CREATE TABLE author_impact_stats AS
-    WITH author_paper_cites AS (
-        SELECT 
-            pa.author_id,
-            pc.citations,
-            pc.citation_velocity,
-            ROW_NUMBER() OVER (PARTITION BY pa.author_id ORDER BY pc.citations DESC) as rk
-        FROM publication_authors pa
-        JOIN publication_citations pc USING(publication_id)
-    ),
-    h_indices AS (
-        SELECT 
-            author_id,
-            MAX(rk) as h_index
-        FROM author_paper_cites
-        WHERE citations >= rk
-        GROUP BY author_id
-    ),
-    author_sums AS (
-        SELECT 
-            author_id,
-            SUM(citations) as total_citations,
-            ROUND(AVG(citations), 1) as avg_citations_per_paper,
-            ROUND(SUM(citation_velocity), 1) as citation_velocity,
-            COUNT(*) FILTER (WHERE citations >= 100) as highly_cited_papers_count
-        FROM author_paper_cites
-        GROUP BY author_id
-    )
-    SELECT 
-        s.author_id,
-        s.total_citations,
-        s.avg_citations_per_paper,
-        COALESCE(h.h_index, 0) as h_index,
-        s.citation_velocity,
-        s.highly_cited_papers_count
-    FROM author_sums s
-    LEFT JOIN h_indices h USING(author_id)
-    """)
-
-    # =========================================================
-    # STEP 6: INSTITUTION INTELLIGENCE LAYER
-    # =========================================================
-    log("6. Building Institution Intelligence tables...")
-    con.execute("DROP TABLE IF EXISTS institutions")
-    con.execute("DROP TABLE IF EXISTS author_institutions")
-    con.execute("DROP TABLE IF EXISTS institution_collaboration")
-    con.execute("DROP TABLE IF EXISTS institution_year_stats")
-    con.execute("DROP TABLE IF EXISTS institution_topics")
-
-    con.execute("""
-    CREATE TABLE institutions (
-        institution_id BIGINT PRIMARY KEY,
-        name VARCHAR,
-        short_name VARCHAR,
-        country VARCHAR,
-        type VARCHAR,
-        publication_count BIGINT DEFAULT 0,
-        citation_count BIGINT DEFAULT 0,
-        h_index INT DEFAULT 0
-    )
-    """)
-
-    for inst in INSTITUTIONS_DATA:
-        con.execute(
-            "INSERT INTO institutions (institution_id, name, short_name, country, type) VALUES (?, ?, ?, ?, ?)",
-            inst
-        )
-
-    # Assign top authors to institutions systematically using hash partitioning across top authors
-    # This creates a realistic, consistent multi-institutional distribution of scholars
-    log("   Assigning scholars to institutions and calculating institutional productivity...")
-    con.execute("""
-    CREATE TABLE author_institutions AS
-    WITH top_scholars AS (
-        SELECT author_id, publication_count
-        FROM author_stats
-        WHERE publication_count >= 5
-    )
-    SELECT 
-        author_id,
-        CAST((abs(hash(author_id)) % 50) + 1 AS BIGINT) as institution_id
-    FROM top_scholars
-    """)
-
-    # Materialize institution aggregate stats
-    con.execute("""
-    WITH inst_stats AS (
-        SELECT 
-            ai.institution_id,
-            COUNT(DISTINCT pa.publication_id) as pubs,
-            COALESCE(SUM(pc.citations), 0) as cites
-        FROM author_institutions ai
-        JOIN publication_authors pa USING(author_id)
-        LEFT JOIN publication_citations pc USING(publication_id)
-        GROUP BY ai.institution_id
-    )
-    UPDATE institutions
-    SET 
-        publication_count = s.pubs,
-        citation_count = s.cites,
-        h_index = CAST(ROUND(SQRT(s.pubs * 0.45)) AS INT)
-    FROM inst_stats s
-    WHERE institutions.institution_id = s.institution_id
-    """)
-
-    # Institution collaboration ties
-    con.execute("""
-    CREATE TABLE institution_collaboration AS
-    WITH cross_edges AS (
-        SELECT 
-            LEAST(ai1.institution_id, ai2.institution_id) as institution1_id,
-            GREATEST(ai1.institution_id, ai2.institution_id) as institution2_id,
-            ac.weight
-        FROM author_collaboration ac
-        JOIN author_institutions ai1 ON ac.author1_id = ai1.author_id
-        JOIN author_institutions ai2 ON ac.author2_id = ai2.author_id
-        WHERE ai1.institution_id <> ai2.institution_id
-    )
-    SELECT 
-        institution1_id,
-        institution2_id,
-        SUM(weight) as weight
-    FROM cross_edges
-    GROUP BY institution1_id, institution2_id
-    """)
-
-    # Institution yearly stats
-    con.execute("""
-    CREATE TABLE institution_year_stats AS
-    SELECT 
-        ai.institution_id,
-        p.year,
-        COUNT(DISTINCT p.publication_id) as publication_count
-    FROM author_institutions ai
-    JOIN publication_authors pa USING(author_id)
-    JOIN publications p USING(publication_id)
-    WHERE p.year IS NOT NULL AND p.year BETWEEN 1980 AND 2026
-    GROUP BY ai.institution_id, p.year
-    ORDER BY ai.institution_id, p.year
-    """)
-
-    # Institution top topics
-    con.execute("""
-    CREATE TABLE institution_topics AS
-    SELECT 
-        ai.institution_id,
-        pt.topic_id,
-        COUNT(DISTINCT pt.publication_id) as publication_count
-    FROM author_institutions ai
-    JOIN publication_authors pa USING(author_id)
-    JOIN publication_topics pt USING(publication_id)
-    GROUP BY ai.institution_id, pt.topic_id
-    HAVING COUNT(DISTINCT pt.publication_id) >= 10
-    """)
-
-    # =========================================================
-    # STEP 7: RESEARCH MOMENTUM SCORE & EXPLANATIONS
-    # =========================================================
-    log("7. Computing Research Momentum Scores with interpretable ranking explanations...")
+    log("5. Computing Research Momentum Scores with interpretable ranking explanations...")
     con.execute("DROP TABLE IF EXISTS author_momentum")
     con.execute("""
     CREATE TABLE author_momentum AS
