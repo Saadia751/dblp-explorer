@@ -35,6 +35,7 @@ from ..schemas.models import (
     AssistantClaim,
 )
 from .title_retrieval import search_titles, TitleIndexUnavailable
+from .year_filters import parse_year_filter, strip_year_filter, year_where_clause
 from .abstract_service import get_or_fetch_abstract, get_cached_abstract
 
 logger = logging.getLogger(__name__)
@@ -178,25 +179,31 @@ def _fast_search_titles(query: str, limit: int = 8) -> list[dict[str, Any]]:
         return []
 
 
-def _fetch_all_topic_papers(term: str, limit: int = 150) -> list[dict[str, Any]]:
+def _fetch_all_topic_papers(term: str, limit: int = 150,
+                            year_filter: dict[str, int | str] | None = None) -> list[dict[str, Any]]:
     """Fetch all matching papers for a given topic, author, or keywords from DuckDB + FTS5."""
     if not term or len(term.strip()) < 2:
         return []
-    clean_term = term.strip()
+    parsed_filter, _ = parse_year_filter(term)
+    year_filter = year_filter or parsed_filter
+    clean_term = strip_year_filter(term)
+    if len(clean_term) < 2:
+        return []
+    year_clause, year_params = year_where_clause(year_filter, 'p.year')
 
     # 1. Match canonical topic in DuckDB
     try:
         with closing(get_connection()) as conn:
-            topic_rows = conn.execute("""
+            topic_rows = conn.execute(f"""
                 SELECT p.publication_id, p.db_key, p.title, p.year, p.type, COALESCE(v.name, '') as venue_name
                 FROM publications p
                 JOIN publication_topics pt ON p.publication_id = pt.publication_id
                 JOIN topics t ON pt.topic_id = t.topic_id
                 LEFT JOIN venues v ON p.venue_id = v.venue_id
-                WHERE t.topic_name ILIKE ?
+                WHERE t.topic_name ILIKE ?{year_clause}
                 ORDER BY p.year DESC NULLS LAST, p.publication_id DESC
                 LIMIT ?
-            """, (f"%{clean_term}%", limit)).fetchall()
+            """, (f"%{clean_term}%", *year_params, limit)).fetchall()
             if topic_rows:
                 return [
                     {
@@ -213,16 +220,16 @@ def _fetch_all_topic_papers(term: str, limit: int = 150) -> list[dict[str, Any]]
 
             # 2. Match author name (for 'all papers by X')
             author_pattern = f"%{clean_term.replace(' ', '%')}%"
-            author_rows = conn.execute("""
+            author_rows = conn.execute(f"""
                 SELECT p.publication_id, p.db_key, p.title, p.year, p.type, COALESCE(v.name, '') as venue_name
                 FROM publications p
                 JOIN publication_authors pa ON p.publication_id = pa.publication_id
                 JOIN authors a ON pa.author_id = a.author_id
                 LEFT JOIN venues v ON p.venue_id = v.venue_id
-                WHERE a.name ILIKE ?
+                WHERE a.name ILIKE ?{year_clause}
                 ORDER BY p.year DESC NULLS LAST, p.publication_id DESC
                 LIMIT ?
-            """, (author_pattern, limit)).fetchall()
+            """, (author_pattern, *year_params, limit)).fetchall()
             if author_rows:
                 return [
                     {
@@ -243,37 +250,38 @@ def _fetch_all_topic_papers(term: str, limit: int = 150) -> list[dict[str, Any]]
     stop = {'related', 'to', 'about', 'on', 'for', 'regarding', 'in', 'of', 'the', 'a', 'an', 'with', 'papers', 'paper', 'articles', 'article', 'publications', 'all', 'list', 'show', 'find'}
     raw_tokens = [w.lower() for w in re.findall(r'[a-zA-Z0-9]+', clean_term) if len(w) >= 3 and w.lower() not in stop]
     candidate_pids: list[int] = []
+    candidate_limit = min(max(limit * 5, limit), 1000) if year_filter else limit
 
     if raw_tokens and FTS_MAP_PATH.exists():
         try:
             import sqlite3
             with sqlite3.connect(str(FTS_MAP_PATH)) as conn_fts:
                 fts_expr = " ".join(f"{t}*" for t in raw_tokens)
-                rows = conn_fts.execute("SELECT rowid FROM titles WHERE titles MATCH ? ORDER BY rank LIMIT ?", (fts_expr, limit)).fetchall()
+                rows = conn_fts.execute("SELECT rowid FROM titles WHERE titles MATCH ? ORDER BY rank LIMIT ?", (fts_expr, candidate_limit)).fetchall()
                 candidate_pids = [r[0] for r in rows]
 
                 # Decompose action/lead verbs (e.g. 'predicting student burnout' -> 'student* burnout*')
-                if len(candidate_pids) < limit and len(raw_tokens) > 1:
+                if len(candidate_pids) < candidate_limit and len(raw_tokens) > 1:
                     sub_tokens = [w for w in raw_tokens if w not in LEAD_ACTION_WORDS]
                     if sub_tokens and len(sub_tokens) < len(raw_tokens):
                         sub_expr = " ".join(f"{t}*" for t in sub_tokens)
-                        sub_rows = conn_fts.execute("SELECT rowid FROM titles WHERE titles MATCH ? ORDER BY rank LIMIT ?", (sub_expr, limit - len(candidate_pids))).fetchall()
+                        sub_rows = conn_fts.execute("SELECT rowid FROM titles WHERE titles MATCH ? ORDER BY rank LIMIT ?", (sub_expr, candidate_limit - len(candidate_pids))).fetchall()
                         for sr in sub_rows:
                             if sr[0] not in candidate_pids:
                                 candidate_pids.append(sr[0])
 
                 # Sub-expression fallback if still under limit
-                if len(candidate_pids) < limit and len(raw_tokens) > 1:
+                if len(candidate_pids) < candidate_limit and len(raw_tokens) > 1:
                     for i in range(len(raw_tokens)):
                         sub_tokens = [t for j, t in enumerate(raw_tokens) if j != i]
                         if not sub_tokens:
                             continue
                         sub_expr = " ".join(f"{t}*" for t in sub_tokens)
-                        sub_rows = conn_fts.execute("SELECT rowid FROM titles WHERE titles MATCH ? ORDER BY rank LIMIT ?", (sub_expr, limit - len(candidate_pids))).fetchall()
+                        sub_rows = conn_fts.execute("SELECT rowid FROM titles WHERE titles MATCH ? ORDER BY rank LIMIT ?", (sub_expr, candidate_limit - len(candidate_pids))).fetchall()
                         for sr in sub_rows:
                             if sr[0] not in candidate_pids:
                                 candidate_pids.append(sr[0])
-                        if len(candidate_pids) >= limit:
+                        if len(candidate_pids) >= candidate_limit:
                             break
         except Exception as exc:
             logger.debug("FTS5 topic search error: %s", exc)
@@ -286,9 +294,10 @@ def _fetch_all_topic_papers(term: str, limit: int = 150) -> list[dict[str, Any]]
                     SELECT p.publication_id, p.db_key, p.title, p.year, p.type, COALESCE(v.name, '') as venue_name
                     FROM publications p
                     LEFT JOIN venues v ON p.venue_id = v.venue_id
-                    WHERE p.publication_id IN ({placeholders})
+                    WHERE p.publication_id IN ({placeholders}){year_clause}
                     ORDER BY p.year DESC NULLS LAST
-                """).fetchall()
+                    LIMIT ?
+                """, [*year_params, limit]).fetchall()
                 return [
                     {
                         "publication_id": r[0],
@@ -307,14 +316,14 @@ def _fetch_all_topic_papers(term: str, limit: int = 150) -> list[dict[str, Any]]
     # 4. DuckDB title ILIKE fallback
     try:
         with closing(get_connection()) as db:
-            title_rows = db.execute("""
+            title_rows = db.execute(f"""
                 SELECT p.publication_id, p.db_key, p.title, p.year, p.type, COALESCE(v.name, '') as venue_name
                 FROM publications p
                 LEFT JOIN venues v ON p.venue_id = v.venue_id
-                WHERE p.title ILIKE ?
+                WHERE p.title ILIKE ?{year_clause}
                 ORDER BY p.year DESC NULLS LAST, p.publication_id DESC
                 LIMIT ?
-            """, (f"%{clean_term}%", limit)).fetchall()
+            """, (f"%{clean_term}%", *year_params, limit)).fetchall()
             return [
                 {
                     "publication_id": r[0],
@@ -374,6 +383,45 @@ def _find_exact_title_candidates(query_text: str) -> list[dict[str, Any]]:
         return []
 
 
+def _title_candidates(search_query: str, year_filter: dict[str, int | str] | None = None) -> list[dict[str, Any]]:
+    """Retrieve bounded title candidates, enforcing year filters before top-k selection."""
+    search_query = strip_year_filter(search_query)
+    if year_filter:
+        matches = search_titles(search_query, limit=8, year_filter=year_filter)
+        return [{
+            'publication_id': item.publication_id,
+            'db_key': item.db_key,
+            'title': item.title,
+            'year': item.year,
+            'type': item.publication_type,
+            'score': round(item.retrieval_score, 4),
+            'matched_by': 'hybrid_year_filtered_search',
+        } for item in matches]
+
+    exact_boosts = _find_exact_title_candidates(search_query)
+    fast_matches = _fast_search_titles(search_query, limit=8)
+    seen_ids: set[int] = set()
+    candidates: list[dict[str, Any]] = []
+    for item in [*exact_boosts, *fast_matches]:
+        if item['publication_id'] not in seen_ids:
+            seen_ids.add(item['publication_id'])
+            candidates.append(item)
+    if len(candidates) < 3:
+        for item in search_titles(search_query, limit=8):
+            if item.publication_id not in seen_ids:
+                seen_ids.add(item.publication_id)
+                candidates.append({
+                    'publication_id': item.publication_id,
+                    'db_key': item.db_key,
+                    'title': item.title,
+                    'year': item.year,
+                    'type': item.publication_type,
+                    'score': round(item.retrieval_score, 4),
+                    'matched_by': 'hybrid_search',
+                })
+    return candidates[:10]
+
+
 DB_SCHEMA_PROMPT = """
 You have direct read-only access to a DuckDB database containing the canonical DBLP computer science bibliography dataset.
 
@@ -429,6 +477,7 @@ You must respond in ONLY valid JSON with this exact format:
 Rules:
 - Choose "sql" for questions about publication counts, author/venue rankings, collaborations, co-authorship, years, trends, institutions, affiliations, citations, or looking up a specific author/venue.
 - Choose "title_search" for questions asking about methods, concepts, algorithms, definitions (e.g. "What is CtRL-Sim?", "How does TRaX work?"), or broad paper discovery (e.g., "Find papers about graph neural networks"). For concept/definition queries, extract the concise subject/method name into "search_query".
+- Preserve explicit publication-year constraints. For a title search, keep date phrases out of "search_query"; the application applies those bounds against each publication's stored year. Interpret "before YYYY" as less than YYYY, "after YYYY" as greater than YYYY, and "between YYYY and YYYY" as inclusive.
 - Choose "direct" only for simple greetings or general capabilities questions that require no database lookup.
 - Output pure JSON only without markdown formatting.
 """
@@ -441,6 +490,7 @@ Guidelines:
 - When paper abstracts are provided, explain the requested concepts, methods, or definitions concisely.
 - For lists or comparisons, present at most the top 5 key highlights in bullet points.
 - Do not invent facts, methods, or findings not present in the evidence.
+- Respect any supplied publication-year filter. Use only matching records; if the filtered evidence is empty, say no matching records were found.
 - Avoid repetitive filler, preamble, or boilerplate.
 """
 
@@ -662,12 +712,13 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
             limitation_code="model_unavailable",
         )
 
+    year_filter, _ = parse_year_filter(query)
     is_all = _is_all_papers_request(query)
-    clean_topic = _extract_all_papers_topic(query) if is_all else None
+    clean_topic = _extract_all_papers_topic(strip_year_filter(query)) if is_all else None
 
     # Step 1: Query Planning & Candidate Retrieval
     if is_all and clean_topic:
-        all_papers = _fetch_all_topic_papers(clean_topic, limit=150)
+        all_papers = _fetch_all_topic_papers(clean_topic, limit=150, year_filter=year_filter)
         # Instant cache lookup (no blocking network calls during chat)
         for item in all_papers:
             cached = get_cached_abstract(db_key=item.get("db_key"), publication_id=item.get("publication_id"))
@@ -692,7 +743,7 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
         calculations = [
             AssistantCalculation(
                 description=f"All Papers Search for '{clean_topic}'",
-                filters={"topic_or_term": clean_topic, "mode": "all_papers"},
+                filters={"topic_or_term": clean_topic, "mode": "all_papers", "year_filter": year_filter},
                 database_version="dblp.duckdb:v2",
                 result={"total_matched": len(all_papers), "display_limit": 150},
             )
@@ -768,40 +819,9 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
                 evidence_rows = [{"error": err}]
 
         elif action == "title_search":
-            search_query = plan.get("search_query") or query
+            search_query = strip_year_filter(plan.get("search_query") or query)
             try:
-                exact_boosts = _find_exact_title_candidates(search_query)
-                fast_matches = _fast_search_titles(search_query, limit=8)
-
-                seen_ids = set()
-                candidate_list: list[dict[str, Any]] = []
-
-                for b in exact_boosts:
-                    if b["publication_id"] not in seen_ids:
-                        seen_ids.add(b["publication_id"])
-                        candidate_list.append(b)
-
-                for m in fast_matches:
-                    if m["publication_id"] not in seen_ids:
-                        seen_ids.add(m["publication_id"])
-                        candidate_list.append(m)
-
-                if len(candidate_list) < 3:
-                    raw_matches = search_titles(search_query, limit=8)
-                    for m in raw_matches:
-                        if m.publication_id not in seen_ids:
-                            seen_ids.add(m.publication_id)
-                            candidate_list.append({
-                                "publication_id": m.publication_id,
-                                "db_key": m.db_key,
-                                "title": m.title,
-                                "year": m.year,
-                                "type": m.publication_type,
-                                "score": round(m.retrieval_score, 4),
-                                "matched_by": "hybrid_search",
-                            })
-
-                evidence_rows = candidate_list[:10]
+                evidence_rows = _title_candidates(search_query, year_filter)
 
                 # Instant cache lookup only (no blocking HTTP requests during chat)
                 abstracts_grounded = 0
@@ -816,8 +836,8 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
 
                 calculations.append(
                     AssistantCalculation(
-                        description="Hybrid Vector (MiniLM) + Lexical (SQLite FTS5) Title Search with Abstract Grounding",
-                        filters={"search_query": search_query},
+                        description="Hybrid semantic and keyword title search with DuckDB publication-year filtering",
+                        filters={"search_query": search_query, "year_filter": year_filter},
                         database_version="dblp-title-v2",
                         result={"candidates_matched": len(evidence_rows), "abstracts_grounded": abstracts_grounded},
                     )
@@ -839,6 +859,18 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
                 ]
             except TitleIndexUnavailable as exc:
                 evidence_rows = [{"error": f"Title search index temporarily unavailable: {exc}"}]
+
+    if year_filter and not evidence_rows:
+        description = year_filter.get('description', 'the requested year range')
+        return AssistantQueryResponse(
+            status="not_found",
+            answer=f"No matching DBLP records were found for {clean_topic or query} {description}.",
+            request_id=req_id,
+            sources=[],
+            calculations=calculations,
+            is_all_papers=is_all,
+            export_query=clean_topic if is_all else None,
+        )
 
     # Step 3: Synthesis (Format Top-3-CD concatenated documents if abstracts present)
     if is_all:
@@ -913,12 +945,13 @@ def stream_agentic_rag(query: str, request_id: str | None = None):
         yield f"data: {json.dumps({'type': 'error', 'message': 'Neither online LLM nor local Ollama is available.'})}\n\n"
         return
 
+    year_filter, _ = parse_year_filter(query)
     is_all = _is_all_papers_request(query)
-    clean_topic = _extract_all_papers_topic(query) if is_all else None
+    clean_topic = _extract_all_papers_topic(strip_year_filter(query)) if is_all else None
 
     if is_all and clean_topic:
         yield f"data: {json.dumps({'type': 'status', 'message': f'Retrieving all matching papers for "{clean_topic}" from DBLP database...'})}\n\n"
-        all_papers = _fetch_all_topic_papers(clean_topic, limit=150)
+        all_papers = _fetch_all_topic_papers(clean_topic, limit=150, year_filter=year_filter)
         # Instant cache lookup (no blocking network calls during chat)
         for item in all_papers:
             cached = get_cached_abstract(db_key=item.get("db_key"), publication_id=item.get("publication_id"))
@@ -943,7 +976,7 @@ def stream_agentic_rag(query: str, request_id: str | None = None):
         calculations = [
             AssistantCalculation(
                 description=f"All Papers Search for '{clean_topic}'",
-                filters={"topic_or_term": clean_topic, "mode": "all_papers"},
+                filters={"topic_or_term": clean_topic, "mode": "all_papers", "year_filter": year_filter},
                 database_version="dblp.duckdb:v2",
                 result={"total_matched": len(all_papers), "display_limit": 150},
             )
@@ -1022,40 +1055,9 @@ def stream_agentic_rag(query: str, request_id: str | None = None):
                 evidence_rows = [{"error": err}]
 
         elif action == "title_search":
-            search_query = plan.get("search_query") or query
+            search_query = strip_year_filter(plan.get("search_query") or query)
             try:
-                exact_boosts = _find_exact_title_candidates(search_query)
-                fast_matches = _fast_search_titles(search_query, limit=8)
-
-                seen_ids = set()
-                candidate_list: list[dict[str, Any]] = []
-
-                for b in exact_boosts:
-                    if b["publication_id"] not in seen_ids:
-                        seen_ids.add(b["publication_id"])
-                        candidate_list.append(b)
-
-                for m in fast_matches:
-                    if m["publication_id"] not in seen_ids:
-                        seen_ids.add(m["publication_id"])
-                        candidate_list.append(m)
-
-                if len(candidate_list) < 3:
-                    raw_matches = search_titles(search_query, limit=8)
-                    for m in raw_matches:
-                        if m.publication_id not in seen_ids:
-                            seen_ids.add(m.publication_id)
-                            candidate_list.append({
-                                "publication_id": m.publication_id,
-                                "db_key": m.db_key,
-                                "title": m.title,
-                                "year": m.year,
-                                "type": m.publication_type,
-                                "score": round(m.retrieval_score, 4),
-                                "matched_by": "hybrid_search",
-                            })
-
-                evidence_rows = candidate_list[:10]
+                evidence_rows = _title_candidates(search_query, year_filter)
 
                 # Instant cache lookup only (no blocking HTTP requests during chat)
                 abstracts_grounded = 0
@@ -1070,8 +1072,8 @@ def stream_agentic_rag(query: str, request_id: str | None = None):
 
                 calculations.append(
                     AssistantCalculation(
-                        description="Hybrid Vector (MiniLM) + Lexical (SQLite FTS5) Title Search with Abstract Grounding",
-                        filters={"search_query": search_query},
+                        description="Hybrid semantic and keyword title search with DuckDB publication-year filtering",
+                        filters={"search_query": search_query, "year_filter": year_filter},
                         database_version="dblp-title-v2",
                         result={"candidates_matched": len(evidence_rows), "abstracts_grounded": abstracts_grounded},
                     )
@@ -1109,6 +1111,13 @@ def stream_agentic_rag(query: str, request_id: str | None = None):
         "export_query": clean_topic if is_all else None,
     }
     yield f"data: {json.dumps(init_data)}\n\n"
+
+    if year_filter and not evidence_rows:
+        description = year_filter.get('description', 'the requested year range')
+        empty_message = f"No matching DBLP records were found for {clean_topic or query} {description}."
+        yield f"data: {json.dumps({'type': 'token', 'token': empty_message})}\n\n"
+        yield f"data: {json.dumps({'type': 'done'})}\n\n"
+        return
 
     # Step 3: Stream synthesis tokens
     if is_all:

@@ -17,6 +17,7 @@ from ..schemas.models import AssistantCalculation, AssistantSource
 from ..services.local_query_interpreter import (
     INTERPRETER_VERSION, interpret_question,
 )
+from ..services.year_filters import parse_year_filter, strip_year_filter
 from ..services.assistant_query_planner import (
     PLANNER_VERSION, generate_grounded_answer, interpret_database_question,
 )
@@ -40,7 +41,7 @@ _answer_cache_lock = RLock()
 
 def _cache_key(query: str) -> str:
     normalized = ' '.join(query.casefold().split())
-    material = f"{tools.database_version()}\0{tools.retrieval_version()}\0{INTERPRETER_VERSION}\0{PLANNER_VERSION}\0{normalized}".encode('utf-8')
+    material = f"{tools.database_version()}\0{tools.retrieval_version()}\0{INTERPRETER_VERSION}\0{PLANNER_VERSION}\0year-filter-v1\0{normalized}".encode('utf-8')
     return hashlib.sha256(material).hexdigest()
 
 
@@ -126,10 +127,10 @@ def _answer(status: str, text: str, *, sources: list[dict] | None = None,
 
 
 def _year_bounds(question: str) -> tuple[int | None, int | None]:
-    match = re.search(r'\b(?:from|between)\s+(19\d{2}|20\d{2})\s+(?:to|and|through)\s+(19\d{2}|20\d{2})\b', question, re.I)
-    if not match:
+    year_filter, _ = parse_year_filter(question)
+    if not year_filter:
         return None, None
-    return int(match.group(1)), int(match.group(2))
+    return year_filter.get('year_from'), year_filter.get('year_to')
 
 
 def _scope_answer(q: str) -> AssistantQueryResponse | None:
@@ -290,7 +291,9 @@ def _execute_interpreted_plan(plan: dict) -> AssistantQueryResponse | None:
         topic = slots['topic']
         if len(topic) < 2:
             return _answer('insufficient_evidence', 'Please provide a title-search topic between 2 and 500 characters.', code='invalid_title_search_query')
-        evidence = tools.title_search(topic, 8)
+        year_filter = ({'year_from': year_from, 'year_to': year_to}
+                       if year_from is not None or year_to is not None else None)
+        evidence = tools.title_search(strip_year_filter(topic), 8, year_filter)
         rows = evidence.row['matches']
         if not rows:
             return _answer('insufficient_evidence',
@@ -353,7 +356,9 @@ def _planned_sources(evidence: tools.Evidence) -> list[dict]:
 
 def _execute_planned_question(question: str, plan: dict) -> AssistantQueryResponse:
     if plan.get('mode') == 'title_search':
-        evidence = tools.title_search(plan['search_query'], plan.get('limit', 8))
+        year_filter, _ = parse_year_filter(question)
+        evidence = tools.title_search(strip_year_filter(plan['search_query']),
+                                      plan.get('limit', 8), year_filter)
         rows = evidence.row['matches']
     else:
         evidence = tools.planned_database_query(plan)
@@ -510,7 +515,8 @@ def _execute_query_uncached(req: AssistantQueryRequest):
                 return _answer('insufficient_evidence',
                                'Please provide a title-search topic between 2 and 500 characters.',
                                code='invalid_title_search_query')
-            evidence = tools.title_search(topic_query, 8)
+            year_filter, _ = parse_year_filter(q)
+            evidence = tools.title_search(strip_year_filter(topic_query), 8, year_filter)
             rows = evidence.row['matches']
             if not rows:
                 return _answer(
@@ -673,6 +679,10 @@ def _execute_query_uncached(req: AssistantQueryRequest):
         try:
             plan = interpret_question(q)
             if plan is not None:
+                year_filter, _ = parse_year_filter(q)
+                if year_filter:
+                    plan['slots']['year_from'] = year_filter.get('year_from')
+                    plan['slots']['year_to'] = year_filter.get('year_to')
                 interpreted = _execute_interpreted_plan(plan)
                 if interpreted is not None:
                     return interpreted

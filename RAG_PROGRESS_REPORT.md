@@ -9,6 +9,7 @@
 - **Keyword search changed:** SQLite FTS5 was the previous engine. Tantivy now handles keyword search; FTS5 remains as a fallback.
 - **What improved:** On 12 paired development queries, both engines found the target in the top eight 11 times. Tantivy cut average full retrieval time from 1,273 ms to 753 ms, about 41% faster.
 - **50-question check:** Tantivy produced the same target rank as the saved FTS5 run on all 50 DBLP-QA questions. Recall@1, @3, @5 and MRR@3 are unchanged.
+- **Year filters added:** Title retrieval now treats “before,” “after,” “between,” and “from … to …” as publication-year filters. DuckDB applies the filter before the final results are selected.
 - **Remaining limit:** These results measure retrieval for one benchmark set. They do not establish answer quality or performance on other query sets.
 
 **Next evaluation:** Review a larger, user-checked set that includes title-only and abstract-dependent questions.
@@ -25,7 +26,7 @@ These systems use different evidence, so the results below are not a controlled 
 
 1. **Semantic search:** MiniLM turns each title into a 384-number vector. Faiss HNSW finds nearby vectors without comparing every query to all 8.7 million titles. The vectors use 8-bit scalar quantization to save storage.
 2. **Keyword search:** Tantivy searches an inverted index of all 8,738,331 titles and ranks matches with BM25. It runs locally. The earlier SQLite FTS5 index remains available as a fallback.
-3. **Combine and check:** Reciprocal-rank fusion (RRF) combines the semantic and keyword ranks. A title can rank well from either search; a title found by both can receive a boost. The system limits candidates, then validates every returned record against canonical DuckDB.
+3. **Combine and check:** Reciprocal-rank fusion (RRF) combines the semantic and keyword ranks. A title can rank well from either search; a title found by both can receive a boost. When the question includes a year range, retrieval searches a wider candidate pool and DuckDB filters by stored publication year before choosing the final results. DuckDB validates every returned record.
 
 The title index can find similar wording and exact terms. It cannot retrieve methods or findings that a title never mentions.
 
@@ -180,6 +181,7 @@ The run had two prompts and no repeated trials or answer-quality scoring. The Ct
 9. **All-papers discovery and export:** Added all-papers intent handling and Excel/CSV export with authors, venues, years, DBLP links, and abstract lookup. Chat and export paths default to a 150-record cap.
 10. **Cloud model and local fallback (October 6):** Set Groq `qwen/qwen3.8-27b` as primary and Ollama `qwen2.5-coder:7b` as fallback. The two-prompt smoke run completed through Groq; no ROUGE-L claim is made.
 11. **Tantivy keyword replacement (October 10):** Replaced FTS5 as the active keyword engine with Tantivy; FTS5 remains the fallback. On 12 development probes, both had 91.7% hit@8 and Tantivy cut average full retrieval time by about 41%. On DBLP-QA, both engines produced the same target ranks for all 50 questions and the same recall/MRR scores.
+12. **Publication-year filtering:** Added deterministic `before`, `after`, `between`, `from … to …`, and `since` filters to title retrieval. The filter runs against canonical DuckDB records before top results are selected. Broader quality and latency effects have not been measured yet.
 
 ## 10. Verified results at a glance
 

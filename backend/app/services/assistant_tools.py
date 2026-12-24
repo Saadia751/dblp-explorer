@@ -343,11 +343,12 @@ def exact_title(title: str) -> list[Evidence]:
     return [Evidence('paper', row) for row in rows]
 
 
-def title_search(query_text: str, limit: int = 8) -> Evidence:
+def title_search(query_text: str, limit: int = 8,
+                 year_filter: dict[str, int | str] | None = None) -> Evidence:
     """Retrieve title-only candidates; the service validates IDs against DuckDB."""
     require_fields('publications', {'publication_id', 'db_key', 'title', 'year', 'type', 'venue_id'})
     try:
-        results = search_titles(query_text, limit)
+        results = search_titles(query_text, limit, year_filter)
     except TitleIndexUnavailable as exc:
         raise ToolFailure('The local full-title retrieval service is unavailable') from exc
     except Exception as exc:
@@ -363,9 +364,11 @@ def title_search(query_text: str, limit: int = 8) -> Evidence:
     } for item in results]
     return Evidence(
         'title_search', {'matches': rows},
-        'Bounded reciprocal-rank fusion of local semantic and SQLite FTS title candidates; every result was reloaded by publication ID from canonical DuckDB',
+        'Bounded reciprocal-rank fusion of local semantic and keyword title candidates; every result was reloaded by publication ID from canonical DuckDB',
         {'query_mode': 'title-only semantic and keyword retrieval',
-         'candidate_limit_per_retriever': 50, 'returned_limit': min(max(int(limit), 1), 8),
+         'year_filter': year_filter,
+         'candidate_limit_per_retriever': 250 if year_filter else 50,
+         'returned_limit': min(max(int(limit), 1), 8),
          'title_only': True, 'empty_title_exclusions': 0},
     )
 

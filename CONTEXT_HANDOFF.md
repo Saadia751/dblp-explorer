@@ -15,6 +15,7 @@ Use this note to continue work in a new session. Read it first, then check `git 
 - **Semantic title search:** MiniLM embeddings with Faiss HNSW. It finds titles with related meaning or wording.
 - **Keyword title search:** Tantivy with BM25 is active. SQLite FTS5 remains as a fallback.
 - **Combined results:** Reciprocal-rank fusion merges the two ranked lists. Candidate records are checked against canonical DuckDB before returning them.
+- **Publication-year constraints:** The assistant parses “before,” “after,” “between,” “from … to …,” and “since” year phrases. Constrained retrieval searches a wider candidate pool, then applies the year bounds in DuckDB before selecting results. These changes have not yet been benchmarked.
 - **Scope limit:** Search indexes titles, not full paper text. It cannot retrieve methods or findings missing from a title.
 - **Local runtime:** Retrieval dependencies and model files are under `.work/rag-benchmark/`. The Tantivy index is under `database/indexes/dblp-title-v2/`. Both are local generated assets and ignored by Git.
 

@@ -21,6 +21,7 @@ from time import perf_counter
 from typing import Any
 
 from ..database import DB_PATH
+from .year_filters import strip_year_filter, year_where_clause
 
 ROOT = Path(__file__).resolve().parents[3]
 SIDECAR_PATH = ROOT / 'database' / 'indexes' / 'dblp-title-v2'
@@ -192,11 +193,13 @@ class FullTitleIndex:
         _log.info('Title retrieval ready index=%s init_ms=%.1f vectors=%d',
                   self.manifest['corpus_id'], (perf_counter() - started) * 1000, expected)
 
-    def search(self, query: str, limit: int = MAX_RESULTS) -> list[TitleMatch]:
-        query = query.strip()
+    def search(self, query: str, limit: int = MAX_RESULTS,
+               year_filter: dict[str, int | str] | None = None) -> list[TitleMatch]:
+        query = strip_year_filter(query)
         if not 2 <= len(query) <= MAX_QUERY_CHARS:
             raise ValueError('Title retrieval question length is outside the supported range')
         limit = min(MAX_RESULTS, max(1, int(limit)))
+        candidate_limit = MAX_CANDIDATES_PER_RETRIEVER * (5 if year_filter else 1)
         started = perf_counter()
         deadline = started + MAX_SEARCH_SECONDS
         encode_seconds = faiss_seconds = map_seconds = keyword_seconds = database_seconds = 0.0
@@ -208,7 +211,14 @@ class FullTitleIndex:
             q_vector = self._encoder.encode(query)
             encode_seconds = perf_counter() - stage_started
             stage_started = perf_counter()
-            scores, positions = self.index.search(q_vector, MAX_CANDIDATES_PER_RETRIEVER)
+            previous_ef_search = self.index.hnsw.efSearch
+            if year_filter and previous_ef_search < candidate_limit:
+                self.index.hnsw.efSearch = candidate_limit
+            try:
+                scores, positions = self.index.search(q_vector, candidate_limit)
+            finally:
+                if self.index.hnsw.efSearch != previous_ef_search:
+                    self.index.hnsw.efSearch = previous_ef_search
             faiss_seconds = perf_counter() - stage_started
             valid_positions = [int(pos) for pos in positions[0] if int(pos) >= 0]
             if valid_positions:
@@ -233,7 +243,7 @@ class FullTitleIndex:
             if expression and self._tantivy_searcher is not None:
                 stage_started = perf_counter()
                 query_object = self._tantivy_index.parse_query(expression, ['title'])
-                found = self._tantivy_searcher.search(query_object, MAX_CANDIDATES_PER_RETRIEVER)
+                found = self._tantivy_searcher.search(query_object, candidate_limit)
                 lexical_ids = [
                     int(self._tantivy_searcher.doc(address)['publication_id'][0])
                     for _, address in found.hits
@@ -245,7 +255,7 @@ class FullTitleIndex:
                     sidecar.set_progress_handler(lambda: int(perf_counter() >= deadline), 1000)
                     rows = sidecar.execute(
                         'SELECT rowid FROM titles WHERE titles MATCH ? ORDER BY rank LIMIT ?',
-                        (expression, MAX_CANDIDATES_PER_RETRIEVER)).fetchall()
+                        (expression, candidate_limit)).fetchall()
                 lexical_ids = [int(row[0]) for row in rows]
                 keyword_seconds = perf_counter() - stage_started
 
@@ -257,7 +267,7 @@ class FullTitleIndex:
                 fused[pid] = fused.get(pid, 0.0) + 1.0 / (60 + rank)
                 methods.setdefault(pid, set()).add(mode)
         candidate_ids = sorted(fused, key=lambda pid: (-fused[pid], -semantic_scores.get(pid, 0.0), pid))
-        candidate_ids = candidate_ids[:MAX_CANDIDATES_PER_RETRIEVER * 2]
+        candidate_ids = candidate_ids[:candidate_limit * 2]
         if not candidate_ids:
             _log.info('Title retrieval complete elapsed_ms=%.1f semantic=0 keyword=0 returned=0',
                       (perf_counter() - started) * 1000)
@@ -266,6 +276,7 @@ class FullTitleIndex:
         # Sidecar values are never treated as evidence. Re-fetch and validate all
         # candidate records against the active DuckDB before constructing results.
         placeholders = ','.join('?' for _ in candidate_ids)
+        year_clause, year_params = year_where_clause(year_filter)
         try:
             stage_started = perf_counter()
             with self._db_lock:
@@ -279,7 +290,8 @@ class FullTitleIndex:
                     rows = self._db.execute(
                         'SELECT publication_id,db_key,title,year,type,venue_id FROM publications '
                         f'WHERE publication_id IN ({placeholders}) '
-                        'AND title IS NOT NULL AND length(trim(title))>0', candidate_ids).fetchall()
+                        'AND title IS NOT NULL AND length(trim(title))>0'
+                        f'{year_clause}', [*candidate_ids, *year_params]).fetchall()
                 finally:
                     timer.cancel()
                     timer.join()
@@ -335,8 +347,9 @@ def get_full_title_index() -> FullTitleIndex:
     return _active_index
 
 
-def search_titles(query: str, limit: int = MAX_RESULTS) -> list[TitleMatch]:
-    return get_full_title_index().search(query, limit)
+def search_titles(query: str, limit: int = MAX_RESULTS,
+                  year_filter: dict[str, int | str] | None = None) -> list[TitleMatch]:
+    return get_full_title_index().search(query, limit, year_filter)
 
 
 def close_full_title_index() -> None:
