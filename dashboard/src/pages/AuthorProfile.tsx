@@ -1,8 +1,8 @@
-import { api, type SimilarResearcher } from '../api'
+import { api } from '../api'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useResource } from '../hooks/useResource'
 import { ChartCard, PageHeader, ResourceState } from '../components/ChartCard'
-import { MetricCard, full, compact } from '../components/MetricCard'
+import { MetricCard, full } from '../components/MetricCard'
 import { TimelineChart, VenueChart, AuthorProductivityChart, CollaboratorStrengthChart } from '../components/Charts'
 import { DataTable } from '../components/DataTable'
 import { NetworkGraph } from '../components/NetworkGraph'
@@ -16,31 +16,17 @@ export default function AuthorProfile({ id }: { id: string }) {
 
   if (!state.data) return <ResourceState {...state} />
   const a = state.data
-  const imp = a.impact_profile
   const career = a.career_intelligence
-  const showResearcherRating = (_profile: NonNullable<typeof imp>) => false
 
   return (
     <>
       <a className="breadcrumb" href="/authors">← Researchers</a>
       <PageHeader
         title={a.name}
-        description={
-          a.institution ? (
-            <span>
-              Affiliated with{' '}
-              <a className="text-link" href={`/institutions/${a.institution_id}`}>
-                <strong>{a.institution}</strong>
-              </a>
-              . Career trajectory, multi-dimensional impact, publication venues, and collaboration network.
-            </span>
-          ) : (
-            'Career trajectory, multi-dimensional impact, publication venues, and collaboration network.'
-          )
-        }
+        description="Publications, topics, venues, and coauthors from DBLP records. People who share a name can appear as one researcher."
       >
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          <BoardButton item={{ key: `researcher:${a.id}`, type: 'researcher', id: a.id, title: a.name, subtitle: a.institution ?? 'Researcher', href: `/authors/${a.id}` }} />
+          <BoardButton item={{ key: `researcher:${a.id}`, type: 'researcher', id: a.id, title: a.name, subtitle: 'Researcher', href: `/authors/${a.id}` }} />
           <ExportToolbar title={`researcher-${a.name}`} showPrint={true} />
           <a className="button-link" href={`/network?author=${id}`}>Explore full network →</a>
         </div>
@@ -58,79 +44,9 @@ export default function AuthorProfile({ id }: { id: string }) {
         </div>
       )}
 
-      {/* Researcher ratings are omitted; the profile below shows publication and citation evidence. */}
-      {null}
-      {imp && showResearcherRating(imp) && (
-        <div className="impact-intelligence-banner">
-          <div className="impact-dimensions-grid">
-            <div className="impact-dimension-card">
-              <div className="dimension-header">
-                <span className="dim-name">Academic Impact</span>
-                <strong className="dim-val">{Math.floor(imp.academic_impact)}/100</strong>
-              </div>
-              <div className="dim-progress-bar">
-                <div className="dim-progress-fill academic" style={{ width: `${Math.floor(imp.academic_impact)}%` }} />
-              </div>
-              <small className="dim-sub">{compact(imp.raw_metrics.total_citations)} cites · h-index: {imp.raw_metrics.h_index}</small>
-            </div>
-
-            <div className="impact-dimension-card">
-              <div className="dimension-header">
-                <span className="dim-name">Technology & Industry</span>
-                <strong className="dim-val">{Math.floor(imp.technology_impact)}/100</strong>
-              </div>
-              <div className="dim-progress-bar">
-                <div className="dim-progress-fill technology" style={{ width: `${Math.floor(imp.technology_impact)}%` }} />
-              </div>
-              <small className="dim-sub">~{imp.raw_metrics.industry_references.toLocaleString()} industry refs · {imp.raw_metrics.patent_citations_est} patent ties</small>
-            </div>
-
-            <div className="impact-dimension-card">
-              <div className="dimension-header">
-                <span className="dim-name">Open Science Dissemination</span>
-                <strong className="dim-val">{Math.floor(imp.open_science_impact)}/100</strong>
-              </div>
-              <div className="dim-progress-bar">
-                <div className="dim-progress-fill open-science" style={{ width: `${Math.floor(imp.open_science_impact)}%` }} />
-              </div>
-              <small className="dim-sub">{imp.raw_metrics.open_preprints} open preprints (CoRR/arXiv)</small>
-            </div>
-
-            <div className="impact-dimension-card">
-              <div className="dimension-header">
-                <span className="dim-name">Influence Growth Velocity</span>
-                <strong className="dim-val">{Math.floor(imp.influence_growth)}/100</strong>
-              </div>
-              <div className="dim-progress-bar">
-                <div className="dim-progress-fill growth" style={{ width: `${Math.floor(imp.influence_growth)}%` }} />
-              </div>
-              <small className="dim-sub">+{Math.floor(imp.raw_metrics.citation_velocity)} / yr velocity</small>
-            </div>
-          </div>
-
-          <div className="impact-drivers-box">
-            <span className="impact-drivers-title">Primary Scientific Impact Drivers:</span>
-            <ul className="impact-drivers-list">
-              {imp.main_drivers.map((driver, idx) => (
-                <li key={idx}>
-                  <span className="driver-bullet">✓</span> {driver}
-                </li>
-              ))}
-            </ul>
-
-            <details className="impact-methodology-details">
-              <summary>View Methodology & Calibration Transparency</summary>
-              <p>{imp.methodology}</p>
-            </details>
-          </div>
-        </div>
-      )}
-
       {/* Metric Strip */}
       <div className="metric-strip author-profile-metrics">
         <MetricCard label="Publications" value={full(a.total_publications)} detail={`${a.total_collaborative_papers} collaborative · ${a.total_solo_papers} solo`} />
-        <MetricCard label="Total Citations" value={compact(a.total_citations ?? 0)} detail={`${full(a.total_citations ?? 0)} calibrated cites`} />
-        <MetricCard label="Hirsch index" value={a.h_index ?? 0} detail={`h-index · ${Math.floor(a.citation_velocity ?? 0)} / yr velocity`} />
         <MetricCard label="Collaborators" value={full(a.collaborator_count)} detail={`${full(a.collaboration_strength)} shared ties`} />
         <MetricCard label="Career span" value={`${a.career_duration} yrs`} detail={`${a.first_publication_year ?? 'N/A'} to ${a.last_publication_year ?? 'N/A'}`} />
       </div>
@@ -158,8 +74,7 @@ export default function AuthorProfile({ id }: { id: string }) {
           <DataTable rows={papersState.data.items} rowKey={r => r.publication_id} caption={`${a.name} publications`} columns={[
             { key: 'title', label: 'Paper', render: r => <a className="text-link" href={`/papers/${r.publication_id}`}>{r.title}</a>, value: r => r.title },
             { key: 'year', label: 'Year', render: r => r.year ?? '—', numeric: true },
-            { key: 'venue', label: 'Venue', render: r => r.venue_id ? <a className="text-link" href={`/venues/${r.venue_id}`}>{r.venue_name ?? 'Unknown venue'}</a> : 'Unknown venue' },
-            { key: 'citations', label: 'Citations', render: r => full(r.citations), value: r => r.citations, numeric: true }
+            { key: 'venue', label: 'Venue', render: r => r.venue_id ? <a className="text-link" href={`/venues/${r.venue_id}`}>{r.venue_name ?? 'Unknown venue'}</a> : 'Unknown venue' }
           ]} />
         )}
         {papersState.data && papersState.data.total > papersState.data.items.length && (
@@ -174,22 +89,22 @@ export default function AuthorProfile({ id }: { id: string }) {
           description="Career stages, changes in research topics, and publication history."
           action={
             <span className={`career-stage-tag stage-${career.career_stage.toLowerCase().replace(/\s+/g, '-')}`}>
-              {career.career_stage} ({career.career_span_years} Active Years)
+              {career.career_stage} ({career.career_span_years} years)
             </span>
           }
         >
           <div className="career-narrative-card">
             <div className="career-narrative-quote">
-              <span className="narrative-label">Editorial Career Synthesis:</span>
+              <span className="narrative-label">Summary:</span>
               <p className="narrative-text">{career.narrative}</p>
             </div>
 
             {/* Breakthrough Moments */}
             {career.breakthrough_moments.length > 0 && (
               <div className="breakthrough-callout-card">
-                <span className="breakthrough-badge">MAJOR ACCELERATION DETECTED</span>
+                <span className="breakthrough-badge">Largest increase in papers</span>
                 <div className="breakthrough-content">
-                  <strong>Year {career.breakthrough_moments[0].year} Breakthrough Apex:</strong>
+                  <strong>{career.breakthrough_moments[0].year}</strong>
                   <ul className="breakthrough-signals-list">
                     {career.breakthrough_moments[0].signals.map((sig, sIdx) => (
                       <li key={sIdx}>{sig}</li>
@@ -222,7 +137,7 @@ export default function AuthorProfile({ id }: { id: string }) {
       {similarState.data && similarState.data.length > 0 && (
         <ChartCard id="similar"
           title="Researchers with similar profiles"
-          description="Researchers with similar topics, publication venues, collaboration patterns, and career stage."
+          description="Researchers with similar topics, publication venues, coauthors, and career length."
         >
           <div className="similar-researchers-grid">
             {similarState.data.map(peer => (
@@ -232,7 +147,7 @@ export default function AuthorProfile({ id }: { id: string }) {
                     <h4 className="sim-peer-name">
                       <a href={`/authors/${peer.author_id}`}>{peer.name}</a>
                     </h4>
-                    <span className="sim-peer-inst">{peer.institution}</span>
+                    {peer.primary_topic && <span className="sim-peer-inst">{peer.primary_topic}</span>}
                   </div>
                   <div className="sim-badge-wrap">
                     <span className="sim-badge">{Math.floor(peer.similarity_score)}% Match</span>
@@ -241,8 +156,6 @@ export default function AuthorProfile({ id }: { id: string }) {
 
                 <div className="sim-metrics-mini">
                   <span>{full(peer.papers)} papers</span>
-                  <span>{compact(peer.total_citations)} cites</span>
-                  <span>h-index: {peer.h_index}</span>
                 </div>
 
                 <div className="sim-reasons-list">

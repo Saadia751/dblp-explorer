@@ -14,13 +14,18 @@ import { ShareViewButton } from '../components/ShareViewButton'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 
 const PRESET_QUERIES = [
-  { label: 'All Seminal Works', q: '', topic_id: undefined },
+  { label: 'All papers', q: '', topic_id: undefined },
   { label: 'Transformers & LLMs', q: 'attention transformer neural', topic_id: undefined },
   { label: 'Databases', q: 'relational database distributed query', topic_id: undefined },
   { label: 'Quantum Computing', q: 'quantum computing qubits circuits', topic_id: undefined },
   { label: 'Distributed Systems', q: 'distributed operating system consensus', topic_id: undefined },
   { label: 'Cryptography', q: 'cryptography encryption zero knowledge', topic_id: undefined }
 ]
+
+type PaperSort = 'year' | 'title'
+
+// Old links can still ask for a sort that no longer exists.
+const paperSort = (params: URLSearchParams): PaperSort => params.get('sort_by') === 'title' ? 'title' : 'year'
 
 export default function Papers() {
   const initialParams = new URLSearchParams(location.search)
@@ -32,7 +37,7 @@ export default function Papers() {
   const [authorSuggestions, setAuthorSuggestions] = useState<{ author_id: number; name: string; papers: number }[]>([])
   const [selectedTopic, setSelectedTopic] = useState<number | undefined>(initialParams.get('topic_id') ? Number(initialParams.get('topic_id')) : undefined)
   const [selectedEra, setSelectedEra] = useState<string>(initialParams.get('era') ?? 'all')
-  const [sortBy, setSortBy] = useState<'citations' | 'year' | 'title'>((initialParams.get('sort_by') as 'citations' | 'year' | 'title') || 'citations')
+  const [sortBy, setSortBy] = useState<PaperSort>(paperSort(initialParams))
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>((initialParams.get('sort_order') as 'asc' | 'desc') || 'desc')
   const [offset, setOffset] = useState(Number(initialParams.get('offset') || 0))
   const [limit, setLimit] = useState(Number(initialParams.get('limit') || 20))
@@ -125,7 +130,7 @@ export default function Papers() {
     if (selectedAuthorId) params.set('author_id', String(selectedAuthorId))
     if (selectedTopic) params.set('topic_id', String(selectedTopic))
     if (selectedEra !== 'all') params.set('era', selectedEra)
-    if (sortBy !== 'citations') params.set('sort_by', sortBy)
+    if (sortBy !== 'year') params.set('sort_by', sortBy)
     if (sortOrder !== 'desc') params.set('sort_order', sortOrder)
     if (limit !== 20) params.set('limit', String(limit))
     if (offset) params.set('offset', String(offset))
@@ -141,7 +146,7 @@ export default function Papers() {
       setSelectedAuthorId(params.get('author_id') ? Number(params.get('author_id')) : undefined)
       setSelectedTopic(params.get('topic_id') ? Number(params.get('topic_id')) : undefined)
       setSelectedEra(params.get('era') ?? 'all')
-      setSortBy((params.get('sort_by') as 'citations' | 'year' | 'title') || 'citations')
+      setSortBy(paperSort(params))
       setSortOrder((params.get('sort_order') as 'asc' | 'desc') || 'desc')
       setOffset(Number(params.get('offset') || 0))
       setLimit(Number(params.get('limit') || 20))
@@ -154,7 +159,7 @@ export default function Papers() {
     <div className="papers-page">
       <PageHeader
         title="Papers"
-        description="Search and inspect 8.7M Computer Science publications: analyze citation trajectories, trace idea lineages, filter by research field, and explore foundational roots."
+        description="Search computer science publications by title, author, topic, and year."
       >
         <ShareViewButton />
         <ExportToolbar title="dblp-publications-catalog" showPrint={true} />
@@ -268,13 +273,14 @@ export default function Papers() {
             <select
               value={sortBy}
               onChange={e => {
-                setSortBy(e.target.value as 'citations' | 'year')
-                setSortOrder('desc')
+                const next = e.target.value as PaperSort
+                setSortBy(next)
+                setSortOrder(next === 'title' ? 'asc' : 'desc')
                 setOffset(0)
               }}
             >
-              <option value="citations">Most Cited Papers</option>
-              <option value="recent">Most Recent Publications</option>
+              <option value="year">Publication year</option>
+              <option value="title">Title</option>
             </select>
           </label>
         </div>
@@ -318,7 +324,7 @@ export default function Papers() {
         {loading && (
           <div className="resource-state" style={{ minHeight: '200px' }}>
             <span className="loading-spinner" />
-            <p>Searching the publication records and calculating rankings...</p>
+            <p>Searching the publication records...</p>
           </div>
         )}
 
@@ -338,7 +344,7 @@ export default function Papers() {
               pagination={{total, offset, limit, onChange:(next,size)=>{setOffset(next);setLimit(size)}}}
               sort={{ key: sortBy, order: sortOrder }}
               onSort={key => {
-                if (key !== 'citations' && key !== 'year' && key !== 'title') return
+                if (key !== 'year' && key !== 'title') return
                 if (sortBy === key) setSortOrder(current => current === 'desc' ? 'asc' : 'desc')
                 else { setSortBy(key); setSortOrder('desc') }
                 setOffset(0)
@@ -397,18 +403,6 @@ export default function Papers() {
                   numeric: true
                 },
                 {
-                  key: 'citations',
-                  label: 'Citations',
-                  width: '80px',
-                  render: p => (
-                    <div className="numeric-citations">
-                      <strong>{full(p.citations)}</strong>
-                    </div>
-                  ),
-                  value: p => p.citations,
-                  numeric: true
-                },
-                {
                   key: 'topics',
                   label: 'Field / Topic',
                   width: '115px',
@@ -428,12 +422,12 @@ export default function Papers() {
                 },
                 {
                   key: 'action',
-                  label: 'Lineage',
-                  width: '135px',
+                  label: 'Details',
+                  width: '110px',
                   align: 'right',
                   render: p => (
                     <a className="paper-inspect-link-btn" href={`/papers/${p.publication_id}`}>
-                      Inspect Lineage →
+                      Open paper →
                     </a>
                   )
                 }

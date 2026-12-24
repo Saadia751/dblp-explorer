@@ -74,7 +74,7 @@ export default function TopicProfile({ id }: { id: string }) {
         </div>
       </ChartCard>
 
-      <div className="two-col" style={{ marginTop: '24px' }}>
+      <div style={{ marginTop: '24px' }}>
         {/* Top Researchers in this Topic */}
         <ChartCard
           title="Leading Researchers in this Domain"
@@ -93,33 +93,6 @@ export default function TopicProfile({ id }: { id: string }) {
           />
         </ChartCard>
 
-        {/* Top Institutions in this Topic */}
-        <ChartCard
-          title="Leading Research Institutions"
-          description={`Global universities and corporate research labs spearheading ${topic.topic_name}.`}
-        >
-          <DataTable<{ institution_id: number; name: string; short_name: string; country: string; papers: number }>
-            rows={topic.top_institutions}
-            rowKey={i => i.institution_id}
-            caption="Top institutions in topic"
-            columns={[
-              { key: 'rank', label: 'Rank', render: (_, i) => i + 1 },
-              {
-                key: 'name',
-                label: 'Institution',
-                render: i => (
-                  <div>
-                    <a href={`/institutions/${i.institution_id}`}><strong>{i.short_name}</strong></a>
-                    <small style={{ display: 'block', color: 'var(--muted)', fontSize: '11px' }}>{i.country}</small>
-                  </div>
-                ),
-                value: i => i.short_name
-              },
-              { key: 'papers', label: 'Papers', render: i => full(i.papers), value: i => i.papers, numeric: true },
-              { key: 'action', label: 'Action', render: i => <a className="text-link" href={`/institutions/${i.institution_id}`}>View →</a> }
-            ]}
-          />
-        </ChartCard>
       </div>
 
       <div className="two-col" style={{ marginTop: '24px' }}>

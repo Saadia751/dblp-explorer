@@ -1,13 +1,12 @@
-﻿import logging
+import logging
 import duckdb
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from .routes import (
     authors, venues, trends, graph, insights, search,
-    topics, publications, institutions, assistant,
-    fields, knowledge_graph, benchmark, data_quality,
-    forecast, bridge
+    topics, publications, assistant,
+    data_quality, bridge
 )
 
 app = FastAPI(title='DBLP Research Intelligence API', version='3.0')
@@ -31,9 +30,8 @@ app.add_middleware(
 
 for module in (
     authors, venues, trends, graph, insights, search,
-    topics, publications, institutions, assistant,
-    fields, knowledge_graph, benchmark, data_quality,
-    forecast, bridge
+    topics, publications, assistant,
+    data_quality, bridge
 ):
     app.include_router(module.router)
 

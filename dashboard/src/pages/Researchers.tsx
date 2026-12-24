@@ -17,11 +17,12 @@ import './Researchers.css'
 type CareerStage = 'All' | 'Early-Career' | 'Mid-Career' | 'Senior'
 
 const SORT_PRESETS: { label: string; key: ResearcherSort }[] = [
-  { label: 'Most cited', key: 'total_citations' },
   { label: 'Most published', key: 'papers' },
-  { label: 'Highest h-index', key: 'h_index' },
-  { label: 'Citation velocity', key: 'citation_velocity' }
+  { label: 'Name', key: 'name' }
 ]
+
+// Old links can still ask for a sort that no longer exists.
+const researcherSort = (params: URLSearchParams): ResearcherSort => params.get('sort_by') === 'name' ? 'name' : 'papers'
 
 function highlightedName(name: string, query: string) {
   if (!query) return name
@@ -36,7 +37,7 @@ export default function Researchers() {
   const debouncedQuery = useDebouncedValue(query.trim())
   const [careerStage, setCareerStage] = useState<CareerStage>((initialParams.get('career_stage') as CareerStage) || 'All')
   const [minPublications, setMinPublications] = useState(Number(initialParams.get('min_publications') || 1))
-  const [sortBy, setSortBy] = useState<ResearcherSort>((initialParams.get('sort_by') as ResearcherSort) || 'total_citations')
+  const [sortBy, setSortBy] = useState<ResearcherSort>(researcherSort(initialParams))
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>((initialParams.get('order') as 'asc' | 'desc') || 'desc')
   const [offset, setOffset] = useState(Number(initialParams.get('offset') || 0))
   const [limit, setLimit] = useState(Number(initialParams.get('limit') || 20))
@@ -88,7 +89,7 @@ export default function Researchers() {
     if (query) params.set('q', query)
     if (careerStage !== 'All') params.set('career_stage', careerStage)
     if (minPublications !== 1) params.set('min_publications', String(minPublications))
-    if (sortBy !== 'total_citations') params.set('sort_by', sortBy)
+    if (sortBy !== 'papers') params.set('sort_by', sortBy)
     if (sortOrder !== 'desc') params.set('order', sortOrder)
     if (limit !== 20) params.set('limit', String(limit))
     if (offset) params.set('offset', String(offset))
@@ -102,7 +103,7 @@ export default function Researchers() {
       setQuery(params.get('q') ?? '')
       setCareerStage((params.get('career_stage') as CareerStage) || 'All')
       setMinPublications(Number(params.get('min_publications') || 1))
-      setSortBy((params.get('sort_by') as ResearcherSort) || 'total_citations')
+      setSortBy(researcherSort(params))
       setSortOrder((params.get('order') as 'asc' | 'desc') || 'desc')
       setOffset(Number(params.get('offset') || 0))
       setLimit(Number(params.get('limit') || 20))
@@ -131,7 +132,7 @@ export default function Researchers() {
     <div className="researchers-page">
       <PageHeader
         title="Researchers"
-        description="Browse computer science researchers by publication record and citation evidence, or search for a specific name."
+        description="Browse computer science researchers by publication count, career stage, and topic, or search for a specific name."
       >
         <ShareViewButton />
         <ExportToolbar title="dblp-researchers-catalog" showPrint={true} />
@@ -212,7 +213,7 @@ export default function Researchers() {
               key={preset.key}
               type="button"
               className={`preset-chip ${sortBy === preset.key ? 'is-active' : ''}`}
-              onClick={() => { setSortBy(preset.key); setSortOrder('desc'); setOffset(0) }}
+              onClick={() => { setSortBy(preset.key); setSortOrder(preset.key === 'name' ? 'asc' : 'desc'); setOffset(0) }}
             >
               {preset.label}
             </button>
@@ -258,8 +259,8 @@ export default function Researchers() {
             pagination={{ total, offset, limit, onChange: (nextOffset, nextLimit) => { setOffset(nextOffset); setLimit(nextLimit) } }}
             sort={{ key: sortBy, order: sortOrder }}
             onSort={key => {
-              if (['name', 'papers', 'total_citations', 'h_index', 'avg_citations_per_paper', 'citation_velocity'].includes(key)) {
-                changeSort(key as ResearcherSort)
+              if (key === 'name' || key === 'papers') {
+                changeSort(key)
               }
             }}
             columns={[
@@ -276,7 +277,7 @@ export default function Researchers() {
                 render: researcher => (
                   <div className="researcher-identity">
                     <a href={`/authors/${researcher.author_id}`}>{highlightedName(researcher.name, debouncedQuery)}</a>
-                    <span>{researcher.institution || researcher.primary_topic || 'Affiliation not available'}</span>
+                    <span>{researcher.primary_topic || 'Topic not classified'}</span>
                   </div>
                 ),
                 value: researcher => researcher.name
@@ -290,45 +291,13 @@ export default function Researchers() {
                 numeric: true
               },
               {
-                key: 'total_citations',
-                label: 'Citations',
-                width: '100px',
-                render: researcher => <strong>{full(researcher.total_citations)}</strong>,
-                value: researcher => researcher.total_citations,
-                numeric: true
-              },
-              {
-                key: 'h_index',
-                label: 'h-index',
-                width: '82px',
-                render: researcher => full(researcher.h_index),
-                value: researcher => researcher.h_index,
-                numeric: true
-              },
-              {
-                key: 'avg_citations_per_paper',
-                label: 'Cites / paper',
-                width: '112px',
-                render: researcher => researcher.avg_citations_per_paper.toFixed(1),
-                value: researcher => researcher.avg_citations_per_paper,
-                numeric: true
-              },
-              {
-                key: 'citation_velocity',
-                label: 'Cites / year',
-                width: '104px',
-                render: researcher => full(Math.round(researcher.citation_velocity)),
-                value: researcher => researcher.citation_velocity,
-                numeric: true
-              },
-              {
                 key: 'career',
                 label: 'Career',
                 width: '126px',
                 render: researcher => (
                   <div className="researcher-career">
                     <span>{researcher.career_stage || 'Not classified'}</span>
-                    {researcher.career_span ? <small>{researcher.career_span} active years</small> : null}
+                    {researcher.career_span ? <small>{researcher.career_span} years</small> : null}
                   </div>
                 )
               },

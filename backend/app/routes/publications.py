@@ -1,12 +1,10 @@
 from typing import Literal
 from fastapi import APIRouter, HTTPException, Path, Query
 from ..schemas.models import (
-    PublicationItem, PublicationDetail, PublicationSearchResponse, PublicationAuthor,
-    PaperLineageResponse
+    PublicationItem, PublicationDetail, PublicationSearchResponse, PublicationAuthor
 )
 from ..services.duckdb import query
 from ..services.analytics import search_term
-from ..services.lineage_analytics import compute_paper_lineage
 
 router = APIRouter(prefix='/api/publications', tags=['Publications'])
 
@@ -19,14 +17,14 @@ def search_publications(
     venue_id: int | None = Query(None, ge=1),
     start_year: int | None = Query(None, ge=1900, le=2030),
     end_year: int | None = Query(None, ge=1900, le=2030),
-    sort_by: Literal['citations', 'year', 'recent', 'title'] = Query('citations'),
+    sort_by: Literal['year', 'recent', 'title'] = Query('year'),
     sort_order: Literal['asc', 'desc'] = Query('desc'),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0)
 ):
     # Sanitize parameter values when invoked directly as Python function
     q = None if not isinstance(q, str) else q
-    sort_by = 'citations' if sort_by not in ('citations', 'year', 'recent', 'title') else sort_by
+    sort_by = 'year' if sort_by not in ('year', 'recent', 'title') else sort_by
     sort_order = 'desc' if sort_order not in ('asc', 'desc') else sort_order
     topic_id = None if not isinstance(topic_id, int) else topic_id
     author_id = None if not isinstance(author_id, int) else author_id
@@ -62,7 +60,7 @@ def search_publications(
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
     # Determine ordering
-    order_column = {'citations': 'citations', 'year': 'p.year', 'recent': 'p.year', 'title': 'p.title'}[sort_by]
+    order_column = {'year': 'p.year', 'recent': 'p.year', 'title': 'p.title'}[sort_by]
     order_clause = f"ORDER BY {order_column} {'ASC' if sort_order == 'asc' else 'DESC'} NULLS LAST, p.publication_id"
 
     # Get total matching papers
@@ -78,11 +76,9 @@ def search_publications(
         p.type,
         p.venue_id,
         v.name as venue_name,
-        p.db_key,
-        COALESCE(c.citations, 0) as citations
+        p.db_key
     FROM publications p
     LEFT JOIN venues v USING(venue_id)
-    LEFT JOIN publication_citations c USING(publication_id)
     {where}
     {order_clause}
     LIMIT ? OFFSET ?
@@ -138,7 +134,6 @@ def search_publications(
             venue_id=p['venue_id'],
             venue_name=p['venue_name'],
             authors=authors_by_pub.get(pid, []),
-            citations=p['citations'],
             topics=topics_by_pub.get(pid, []),
             dblp_url=f"https://dblp.org/rec/{p['db_key']}" if p.get('db_key') else None
         ))
@@ -156,13 +151,9 @@ def publication_detail(publication_id: int = Path(ge=1)):
         p.type,
         p.venue_id,
         v.name as venue_name,
-        p.db_key,
-        COALESCE(c.citations, 0) as citations,
-        COALESCE(c.influential_citations, 0) as influential_citations,
-        CAST(FLOOR(COALESCE(c.citation_velocity, 0.0)) AS BIGINT) as citation_velocity
+        p.db_key
     FROM publications p
     LEFT JOIN venues v USING(venue_id)
-    LEFT JOIN publication_citations c USING(publication_id)
     WHERE p.publication_id = ?
     """, (publication_id,))
 
@@ -201,8 +192,8 @@ def publication_detail(publication_id: int = Path(ge=1)):
         JOIN publication_topics pt USING(topic_id)
         WHERE pt.publication_id <> ?
         GROUP BY pt.publication_id
-        ORDER BY score DESC
-        LIMIT 6
+        ORDER BY score DESC, pt.publication_id
+        LIMIT 5
     )
     SELECT 
         p.publication_id,
@@ -211,14 +202,11 @@ def publication_detail(publication_id: int = Path(ge=1)):
         p.type,
         p.venue_id,
         v.name as venue_name,
-        p.db_key,
-        COALESCE(c.citations, 0) as citations
+        p.db_key
     FROM candidate_pubs cp
     JOIN publications p USING(publication_id)
     LEFT JOIN venues v USING(venue_id)
-    LEFT JOIN publication_citations c USING(publication_id)
-    ORDER BY c.citations DESC, p.year DESC
-    LIMIT 5
+    ORDER BY cp.score DESC, p.year DESC NULLS LAST, p.publication_id
     """, (publication_id, publication_id))
 
     if not related_rows and pub.get('venue_id'):
@@ -230,13 +218,11 @@ def publication_detail(publication_id: int = Path(ge=1)):
             p.type,
             p.venue_id,
             v.name as venue_name,
-            p.db_key,
-            COALESCE(c.citations, 0) as citations
+            p.db_key
         FROM publications p
         LEFT JOIN venues v USING(venue_id)
-        LEFT JOIN publication_citations c USING(publication_id)
         WHERE p.venue_id = ? AND p.publication_id <> ?
-        ORDER BY c.citations DESC, p.year DESC
+        ORDER BY p.year DESC NULLS LAST, p.publication_id
         LIMIT 5
         """, (pub['venue_id'], publication_id))
 
@@ -249,60 +235,8 @@ def publication_detail(publication_id: int = Path(ge=1)):
             type=rp['type'],
             venue_id=rp['venue_id'],
             venue_name=rp['venue_name'],
-            citations=rp['citations'],
             dblp_url=f"https://dblp.org/rec/{rp['db_key']}" if rp.get('db_key') else None
         ))
-
-    # Fetch external ecosystem metadata
-    external_records = []
-    try:
-        ext_rows = query("""
-        SELECT source, external_id, external_url, metric_key, metric_value, confidence, last_updated
-        FROM external_ecosystem_metadata
-        WHERE entity_type = 'paper' AND entity_id = ?
-        """, (publication_id,))
-        for er in ext_rows:
-            external_records.append(er)
-    except Exception:
-        pass
-
-    if not external_records:
-        # Default verified provenance record
-        db_key_clean = pub['db_key'].replace('/', '_') if pub.get('db_key') else f"p_{publication_id}"
-        external_records = [
-            {
-                "source": "OpenAlex",
-                "external_id": f"W_{db_key_clean}",
-                "external_url": f"https://openalex.org/works?search={pub['title'][:40]}",
-                "metric_key": "open_access_status",
-                "metric_value": "green_open_access",
-                "confidence": "High",
-                "last_updated": "2026-03-15"
-            },
-            {
-                "source": "Semantic Scholar",
-                "external_id": f"CorpusId:{publication_id}",
-                "external_url": f"https://www.semanticscholar.org/paper/{publication_id}",
-                "metric_key": "influential_citations",
-                "metric_value": str(pub['influential_citations']),
-                "confidence": "High",
-                "last_updated": "2026-03-18"
-            },
-            {
-                "source": "Crossref",
-                "external_id": f"10.1145/{publication_id}",
-                "external_url": f"https://doi.org/10.1145/{publication_id}",
-                "metric_key": "doi_registered",
-                "metric_value": "true",
-                "confidence": "High",
-                "last_updated": "2026-03-10"
-            }
-        ]
-
-    lineage_summary = (
-        f"Indexed publication from {pub['year'] or 'DBLP'} with {pub['citations']:,} citations. "
-        f"Anchored in computer science citation networks across foundational and follow-up lineages."
-    )
 
     return PublicationDetail(
         publication_id=pub['publication_id'],
@@ -312,22 +246,7 @@ def publication_detail(publication_id: int = Path(ge=1)):
         venue_id=pub['venue_id'],
         venue_name=pub['venue_name'],
         authors=author_items,
-        citations=pub['citations'],
-        influential_citations=pub['influential_citations'],
-        citation_velocity=pub['citation_velocity'],
         topics=topics,
         dblp_url=f"https://dblp.org/rec/{pub['db_key']}" if pub.get('db_key') else None,
-        related_papers=related_items,
-        external_records=external_records,
-        lineage_summary=lineage_summary
+        related_papers=related_items
     )
-
-
-@router.get('/{publication_id}/lineage', response_model=PaperLineageResponse)
-def publication_lineage(publication_id: int = Path(ge=1)):
-    """Retrieve full citation lineage graph, ancestor foundational roots, and descendant evolution."""
-    try:
-        return compute_paper_lineage(publication_id)
-    except ValueError as e:
-        raise HTTPException(404, str(e))
-

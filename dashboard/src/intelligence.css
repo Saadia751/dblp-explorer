@@ -3058,6 +3058,17 @@ tr:hover .row-action, tr:focus-within .row-action {
   transition: width var(--dur-normal) var(--ease-out);
 }
 
+.dq-audit-detail {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dq-score-list {
+  display: grid;
+  gap: 20px;
+  max-width: 75ch;
+}
+
 .dq-audit-info {
   font-size: 11px;
   color: var(--muted);

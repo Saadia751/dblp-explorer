@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, type Author, type SearchResults, type SemanticSearchResponse } from '../api'
+import { api, type Author, type SearchResults } from '../api'
 import { full } from './MetricCard'
 
 export function SearchBar({
@@ -13,17 +13,14 @@ export function SearchBar({
 }) {
   const [q, setQ] = useState('')
   const [data, setData] = useState<SearchResults>()
-  const [semanticData, setSemanticData] = useState<SemanticSearchResponse>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<'all' | 'authors' | 'venues' | 'papers' | 'semantic'>('all')
+  const [tab, setTab] = useState<'all' | 'authors' | 'venues' | 'papers'>('all')
   const root = useRef<HTMLDivElement>(null)
-  const semanticMode = tab === 'semantic'
 
   useEffect(() => {
     setData(undefined)
-    setSemanticData(undefined)
     setError('')
     setBusy(false)
     if (q.trim().length < (authorOnly ? 1 : 2)) return
@@ -32,45 +29,29 @@ export function SearchBar({
     setBusy(true)
 
     const timer = setTimeout(() => {
-      if (semanticMode) {
-        api.semanticSearch(q.trim(), 10, controller.signal)
-          .then(sd => {
-            if (!controller.signal.aborted) {
-              setSemanticData(sd)
-              setBusy(false)
-            }
-          })
-          .catch((e: Error) => {
-            if (!controller.signal.aborted) {
-              setError(e.message)
-              setBusy(false)
-            }
-          })
-      } else {
-        const request = authorOnly
-          ? api.authorSuggestions(q.trim(), 8, controller.signal).then(authors => ({ authors, venues: [], papers_available: false }))
-          : api.search(q.trim(), controller.signal)
-        request
-          .then(d => {
-            if (!controller.signal.aborted) {
-              setData(d)
-              setBusy(false)
-            }
-          })
-          .catch((e: Error) => {
-            if (!controller.signal.aborted) {
-              setError(e.message)
-              setBusy(false)
-            }
-          })
-      }
+      const request = authorOnly
+        ? api.authorSuggestions(q.trim(), 8, controller.signal).then(authors => ({ authors, venues: [], papers_available: false }))
+        : api.search(q.trim(), controller.signal)
+      request
+        .then(d => {
+          if (!controller.signal.aborted) {
+            setData(d)
+            setBusy(false)
+          }
+        })
+        .catch((e: Error) => {
+          if (!controller.signal.aborted) {
+            setError(e.message)
+            setBusy(false)
+          }
+        })
     }, 250)
 
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [q, semanticMode, authorOnly])
+  }, [q, authorOnly])
 
   const showAuthors = (tab === 'all' || tab === 'authors') && (!onAuthor || tab === 'authors' || tab === 'all')
   const showVenues = !onAuthor && (tab === 'all' || tab === 'venues')
@@ -132,51 +113,10 @@ export function SearchBar({
               <button className={tab === 'authors' ? 'active' : ''} onClick={() => setTab('authors')}>Researchers ({data?.authors.length ?? 0})</button>
               <button className={tab === 'venues' ? 'active' : ''} onClick={() => setTab('venues')}>Venues ({data?.venues.length ?? 0})</button>
               <button className={tab === 'papers' ? 'active' : ''} onClick={() => setTab('papers')}>Papers ({data?.papers?.length ?? 0})</button>
-              <button className={`semantic-tab-btn ${tab === 'semantic' ? 'active' : ''}`} onClick={() => setTab('semantic')}>Meaning-based search</button>
             </div>
           )}
 
           <div className="search-scroll-area">
-            {tab === 'semantic' && (
-              <div className="search-group" role="group" aria-label="Meaning-based matches">
-                <h3>Meaning-based matches</h3>
-                {semanticData && semanticData.top_matches.length ? (
-                  semanticData.top_matches.map((item, idx) => (
-                    <a
-                      className="search-result search-result-paper"
-                      key={`${item.entity_type}-${item.entity_id}-${idx}`}
-                      href={item.href}
-                      onClick={() => {
-                        setOpen(false)
-                        setQ('')
-                      }}
-                    >
-                      <div className="semantic-result-header" style={{ display: 'flex', justifyContent: 'space-between', width: '100%', gap: '8px' }}>
-                        <span className="paper-title">{item.title}</span>
-                        <div className="semantic-match-meta" style={{ display: 'flex', gap: '4px', flexShrink: 0 }}>
-                          <span className="semantic-pill">{Math.round(item.relevance_score * 100)}%</span>
-                          <span className={`semantic-badge badge-${item.match_type.toLowerCase()}`}>
-                            {item.match_type}
-                          </span>
-                        </div>
-                      </div>
-                      <small className="paper-meta">
-                        <span className="semantic-entity-tag">[{item.entity_type}]</span>
-                        {item.year ? ` ${item.year} · ` : ' '}
-                        {item.venue ? `${item.venue} · ` : ''}
-                        {item.subtitle || ''}
-                        {item.citations !== null && item.citations !== undefined ? ` · ${item.citations} citations` : ''}
-                      </small>
-                    </a>
-                  ))
-                ) : busy ? (
-                  <p className="search-status">Finding matches by meaning...</p>
-                ) : (
-                  <p className="search-empty">No semantic matches found for this query.</p>
-                )}
-              </div>
-            )}
-
             {data && showAuthors && (
               <div className="search-group" role="group" aria-label="Researchers">
                 <h3>Researchers</h3>
@@ -256,7 +196,7 @@ export function SearchBar({
                     >
                       <span className="paper-title">{p.title}</span>
                       <small className="paper-meta">
-                        {p.year ?? 'N/A'} · {p.venue_name ?? 'Indexed publication'} · {p.citations} citations
+                        {p.year ?? 'N/A'} · {p.venue_name ?? 'Indexed publication'}
                       </small>
                     </a>
                   ))

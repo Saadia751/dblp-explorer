@@ -11,8 +11,6 @@ const TopicProfile = lazy(() => import('./pages/TopicProfile'))
 const AuthorProfile = lazy(() => import('./pages/AuthorProfile'))
 const Researchers = lazy(() => import('./pages/Researchers'))
 const VenueProfile = lazy(() => import('./pages/VenueProfile'))
-const Institutions = lazy(() => import('./pages/Institutions'))
-const InstitutionProfile = lazy(() => import('./pages/InstitutionProfile'))
 const PaperDetail = lazy(() => import('./pages/PaperDetail'))
 const Papers = lazy(() => import('./pages/Papers'))
 const Network = lazy(() => import('./pages/Network'))
@@ -26,7 +24,6 @@ const links = [
   ['/board', 'Research Board'],
   ['/papers', 'Publications'],
   ['/authors', 'Researchers'],
-  ['/institutions', 'Institutions'],
   ['/venues', 'Venues'],
   ['/network', 'Network'],
   ['/topics', 'Topics'],
@@ -90,7 +87,6 @@ export default function App() {
   const author = route.path.match(/^\/authors\/(\d+)\/?$/)
   const venue = route.path.match(/^\/venues\/(\d+)\/?$/)
   const topic = route.path.match(/^\/topics\/(\d+)\/?$/)
-  const institution = route.path.match(/^\/institutions\/(\d+)\/?$/)
   const paper = route.path.match(/^\/papers\/(\d+)\/?$/)
 
   const page = (author && author[1]) ? (
@@ -99,8 +95,6 @@ export default function App() {
     <VenueProfile key={venue[1]} id={venue[1]} />
   ) : (topic && topic[1]) ? (
     <TopicProfile key={topic[1]} id={topic[1]} />
-  ) : (institution && institution[1]) ? (
-    <InstitutionProfile key={institution[1]} id={institution[1]} />
   ) : (paper && paper[1]) ? (
     <PaperDetail key={paper[1]} id={paper[1]} />
   ) : route.path === '/' ? (
@@ -115,8 +109,6 @@ export default function App() {
     <ResearchBoard />
   ) : route.path === '/assistant' ? (
     <Assistant />
-  ) : route.path === '/institutions' ? (
-    <Institutions />
   ) : route.path === '/venues' ? (
     <Venues />
   ) : route.path === '/network' ? (
@@ -157,7 +149,7 @@ export default function App() {
         <aside className={`sidebar ${menu ? 'is-open' : ''}`}>
           <div className="sidebar-sticky">
             <nav id="primary-navigation" aria-label="Main navigation">
-              {links.map(([path, label], index) => (<div key={path}>{[2, 6].includes(index) && <span className="nav-group">{index === 2 ? 'Corpus' : 'Workspace'}</span>}
+              {links.map(([path, label], index) => (<div key={path}>{[2, 5].includes(index) && <span className="nav-group">{index === 2 ? 'Corpus' : 'Workspace'}</span>}
                 <a
                   key={path}
                   href={path}
@@ -182,7 +174,7 @@ export default function App() {
           </Suspense>
           <footer className="app-footer">
             <span>DBLP / Research Intelligence</span>
-            <span>Trends, people, institutions, impact, and networks</span>
+            <span>Papers, people, venues, topics, and networks</span>
           </footer>
         </main>
       </div>

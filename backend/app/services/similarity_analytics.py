@@ -1,27 +1,23 @@
-"""Researcher Similarity Engine.
+"""Find researchers with similar topics, venues, coauthors and career length.
 
-Discovers researchers with similar scientific profiles across:
-1. Research Topics (Jaccard / cosine distribution overlap)
-2. Venues (Shared publication conferences & journals)
-3. Collaboration Network (Shared co-authors & graph proximity)
-4. Career Stage (Career duration, scale, and active decade)
-
-Returns calibrated similarity percentage (e.g. 92%) and interpretable reasons.
+Every factor comes from DBLP records or this project's title-based topics.
+The weights are documented for users in routes/data_quality.py; keep both in step.
 """
+from math import sqrt
 from typing import Any
 from .duckdb import query
-from .semantic_embeddings import get_author_embedding, cosine_similarity
+
+WEIGHTS = {'topics': 0.40, 'venues': 0.25, 'network': 0.20, 'career': 0.15}
+
+
+def _cosine(a: dict[int, int], b: dict[int, int]) -> float:
+    dot = sum(value * b.get(key, 0) for key, value in a.items())
+    norm = sqrt(sum(v * v for v in a.values())) * sqrt(sum(v * v for v in b.values()))
+    return dot / norm if norm else 0.0
 
 
 def find_similar_researchers(author_id: int, limit: int = 6) -> list[dict[str, Any]]:
-    """Find top researchers with most similar scientific profiles to author_id."""
-    """Find top researchers with most similar scientific profiles to author_id using 5-factor model:
-    - Topic overlap: 30%
-    - Semantic paper similarity: 30%
-    - Venue overlap: 15%
-    - Network similarity: 15%
-    - Career similarity: 10%
-    """
+    """Return the researchers most similar to author_id, best match first."""
     # 1. Get focal author's profile
     focal_info = query("""
     SELECT a.author_id, a.name, s.publication_count as papers
@@ -31,9 +27,6 @@ def find_similar_researchers(author_id: int, limit: int = 6) -> list[dict[str, A
     """, (author_id,))
     if not focal_info:
         return []
-    focal_name = focal_info[0]['name']
-    focal_papers = focal_info[0]['papers']
-    focal_vec = get_author_embedding(author_id)
 
     # Focal topics
     focal_topics_rows = query("""
@@ -54,18 +47,16 @@ def find_similar_researchers(author_id: int, limit: int = 6) -> list[dict[str, A
     JOIN venues v USING(venue_id)
     WHERE pa.author_id = ? AND p.venue_id IS NOT NULL
     GROUP BY v.venue_id, v.name
-    ORDER BY papers DESC
+    ORDER BY papers DESC, v.venue_id
     LIMIT 15
     """, (author_id,))
-    focal_venues_map = {r['venue_id']: r['name'] for r in focal_venues_rows}
-    focal_venue_ids = set(focal_venues_map.keys())
+    focal_venue_ids = {r['venue_id'] for r in focal_venues_rows}
 
     # Focal collaborators
     focal_collabs_rows = query("""
     SELECT author2_id as peer_id FROM author_collaboration WHERE author1_id = ?
     UNION
     SELECT author1_id as peer_id FROM author_collaboration WHERE author2_id = ?
-    LIMIT 50
     """, (author_id, author_id))
     focal_collab_ids = {r['peer_id'] for r in focal_collabs_rows}
 
@@ -76,21 +67,24 @@ def find_similar_researchers(author_id: int, limit: int = 6) -> list[dict[str, A
     JOIN publications p USING(publication_id)
     WHERE pa.author_id = ? AND p.year IS NOT NULL
     """, (author_id,))
-    focal_first = career_row[0]['first_year'] or 2015
-    focal_last = career_row[0]['last_year'] or 2025
-    focal_span = focal_last - focal_first + 1
+    focal_first, focal_last = career_row[0]['first_year'], career_row[0]['last_year']
+    focal_span = focal_last - focal_first + 1 if focal_first is not None else None
 
     # 2. Find candidate peers who share topics
     if not focal_topic_ids:
-        # Fallback to general high impact scholars in same venues
-        candidates_sql = """
-        SELECT DISTINCT pa.author_id
+        # No topic matched: compare with the most active researchers in the same venues.
+        if not focal_venue_ids:
+            return []
+        venue_marks = ','.join('?' for _ in focal_venue_ids)
+        candidates = query(f"""
+        SELECT pa.author_id
         FROM publication_authors pa
         JOIN publications p USING(publication_id)
-        WHERE p.venue_id IN (SELECT venue_id FROM venues LIMIT 10) AND pa.author_id <> ?
-        LIMIT 30
-        """
-        candidates = query(candidates_sql, (author_id,))
+        WHERE p.venue_id IN ({venue_marks}) AND pa.author_id <> ?
+        GROUP BY pa.author_id
+        ORDER BY COUNT(*) DESC, pa.author_id
+        LIMIT 40
+        """, tuple(sorted(focal_venue_ids)) + (author_id,))
     else:
         topic_marks = ','.join('?' for _ in focal_topic_ids)
         candidates_sql = f"""
@@ -98,10 +92,10 @@ def find_similar_researchers(author_id: int, limit: int = 6) -> list[dict[str, A
         FROM author_topics atp
         WHERE atp.topic_id IN ({topic_marks}) AND atp.author_id <> ?
         GROUP BY atp.author_id
-        ORDER BY shared_topic_pubs DESC
+        ORDER BY shared_topic_pubs DESC, atp.author_id
         LIMIT 40
         """
-        candidates = query(candidates_sql, tuple(focal_topic_ids) + (author_id,))
+        candidates = query(candidates_sql, tuple(sorted(focal_topic_ids)) + (author_id,))
 
     candidate_ids = [c['author_id'] for c in candidates]
     if not candidate_ids:
@@ -110,15 +104,9 @@ def find_similar_researchers(author_id: int, limit: int = 6) -> list[dict[str, A
     # 3. Batch score candidates
     marks = ','.join('?' for _ in candidate_ids)
     peer_stats = query(f"""
-    SELECT a.author_id, a.name, s.publication_count as papers,
-           COALESCE(i.name, 'Independent Scholar') as institution,
-           COALESCE(imp.h_index, 0) as h_index,
-           COALESCE(imp.total_citations, 0) as total_citations
+    SELECT a.author_id, a.name, s.publication_count as papers
     FROM authors a
     JOIN author_stats s USING(author_id)
-    LEFT JOIN author_institutions ai ON a.author_id = ai.author_id
-    LEFT JOIN institutions i ON ai.institution_id = i.institution_id
-    LEFT JOIN author_impact_stats imp ON a.author_id = imp.author_id
     WHERE a.author_id IN ({marks})
     """, tuple(candidate_ids))
     peer_stats_map = {r['author_id']: r for r in peer_stats}
@@ -155,10 +143,18 @@ def find_similar_researchers(author_id: int, limit: int = 6) -> list[dict[str, A
     WHERE pa.author_id IN ({marks}) AND p.year IS NOT NULL
     GROUP BY pa.author_id
     """, tuple(candidate_ids))
-    peer_career_map = {r['author_id']: (r['first_year'] or 2015, r['last_year'] or 2025) for r in peer_careers}
+    peer_spans = {r['author_id']: r['last_year'] - r['first_year'] + 1 for r in peer_careers}
 
-    # 4. Compute composite similarity scores and rationale
-    # 4. Compute composite 5-factor similarity scores and rationale
+    # Fetch peer collaborators
+    peer_collabs: dict[int, set[int]] = {}
+    for edge in query(f"""
+    SELECT author1_id AS author_id, author2_id AS peer_id FROM author_collaboration WHERE author1_id IN ({marks})
+    UNION ALL
+    SELECT author2_id AS author_id, author1_id AS peer_id FROM author_collaboration WHERE author2_id IN ({marks})
+    """, tuple(candidate_ids) * 2):
+        peer_collabs.setdefault(edge['author_id'], set()).add(edge['peer_id'])
+
+    # 4. Score each candidate from 0 to 1 on every factor
     results = []
     for cand_id in candidate_ids:
         if cand_id not in peer_stats_map:
@@ -166,88 +162,53 @@ def find_similar_researchers(author_id: int, limit: int = 6) -> list[dict[str, A
         peer = peer_stats_map[cand_id]
         p_topics = peer_topics_map.get(cand_id, {})
         p_venues = peer_venues_map.get(cand_id, {})
-        p_first, p_last = peer_career_map.get(cand_id, (2015, 2025))
-        p_span = p_last - p_first + 1
+        p_collabs = peer_collabs.get(cand_id, set())
+        p_span = peer_spans.get(cand_id)
 
-        # A. Topic Jaccard & Cosine Overlap (40%)
-        # A. Topic Overlap (30%)
-        shared_t_ids = focal_topic_ids.intersection(p_topics.keys())
-        all_t_ids = focal_topic_ids.union(p_topics.keys())
-        topic_jaccard = (len(shared_t_ids) / len(all_t_ids)) if all_t_ids else 0.5
-        topic_score = min(100.0, topic_jaccard * 100.0 * 1.5)
+        topic_score = _cosine(focal_topics_map, {tid: count for tid, (_, count) in p_topics.items()})
+        shared_v_ids = focal_venue_ids.intersection(p_venues)
+        venue_score = len(shared_v_ids) / len(focal_venue_ids) if focal_venue_ids else 0.0
 
-        # B. Venue Overlap (25%)
-        # B. Semantic Paper Similarity (30%)
-        peer_vec = get_author_embedding(cand_id)
-        raw_sem = cosine_similarity(focal_vec, peer_vec)
-        sem_paper_score = min(100.0, max(0.0, (raw_sem + 0.3) * 75.0))
+        direct = cand_id in focal_collab_ids
+        shared_coauthors = focal_collab_ids & p_collabs
+        smaller = min(len(focal_collab_ids), len(p_collabs))
+        network_score = 1.0 if direct else (len(shared_coauthors) / smaller if smaller else 0.0)
 
-        # C. Venue Overlap (15%)
-        shared_v_ids = focal_venue_ids.intersection(p_venues.keys())
-        all_v_ids = focal_venue_ids.union(p_venues.keys())
-        venue_jaccard = (len(shared_v_ids) / len(all_v_ids)) if all_v_ids else 0.3
-        venue_score = min(100.0, venue_jaccard * 100.0 * 1.6)
+        span_diff = abs(focal_span - p_span) if focal_span is not None and p_span is not None else None
+        career_score = max(0.0, 1.0 - span_diff / 25.0) if span_diff is not None else 0.0
 
-        # C. Career Alignment (15%)
-        # D. Network Similarity (15%)
-        network_score = 85.0 if cand_id in focal_collab_ids else (65.0 if shared_v_ids else 45.0)
+        score = (WEIGHTS['topics'] * topic_score + WEIGHTS['venues'] * venue_score
+                 + WEIGHTS['network'] * network_score + WEIGHTS['career'] * career_score)
 
-        # E. Career Similarity (10%)
-        span_diff = abs(focal_span - p_span)
-        career_score = max(30.0, 100.0 - (span_diff * 4.0))
-
-        # D. Collaboration Network Proximity (20%)
-        # Proxy based on common coauthors
-        network_score = 75.0 if cand_id in focal_collab_ids else (60.0 if shared_v_ids else 45.0)
-
-        # Total Composite Similarity
-        # Composite score: 30% topic + 30% semantic + 15% venue + 15% network + 10% career
-        sim_score = round(
-            0.30 * topic_score +
-            0.30 * sem_paper_score +
-            0.15 * venue_score +
-            0.15 * network_score +
-            0.10 * career_score,
-            1
-        )
-        sim_percentage = min(98, max(55, int(round(sim_score))))
-
-        # Explanations
-        reasons = []
+        shared_t_ids = sorted(focal_topic_ids.intersection(p_topics), key=lambda tid: -p_topics[tid][1])
         shared_topic_names = [p_topics[tid][0] for tid in shared_t_ids]
-        shared_venue_names = [p_venues[vid] for vid in shared_v_ids]
+        shared_venue_names = sorted(p_venues[vid] for vid in shared_v_ids)
 
+        reasons = []
+        if direct:
+            reasons.append("Has coauthored papers with this researcher")
+        elif shared_coauthors:
+            reasons.append(f"Shared coauthors: {len(shared_coauthors)}")
         if shared_topic_names:
-            reasons.append(f"{int(round(topic_score))}% topic overlap in {', '.join(shared_topic_names[:2])}")
-        if sem_paper_score >= 55.0:
-            reasons.append(f"{int(round(sem_paper_score))}% semantic publication alignment")
+            reasons.append(f"Shared topics: {', '.join(shared_topic_names[:2])}")
         if shared_venue_names:
             reasons.append(f"Shared venues: {', '.join(shared_venue_names[:2])}")
-        if span_diff <= 5:
-            reasons.append(f"Similar career timeline ({p_span} yrs vs {focal_span} yrs)")
-        if cand_id in focal_collab_ids:
-            reasons.append("Direct collaborative co-authorship tie")
+        if span_diff is not None and span_diff <= 5:
+            reasons.append(f"Similar career length ({p_span} and {focal_span} years)")
 
-        if not reasons:
-            reasons.append(f"Aligned publication velocity and research scope")
-
-        primary_topic = shared_topic_names[0] if shared_topic_names else (list(p_topics.values())[0][0] if p_topics else 'Computer Science')
-
+        top_topic = max(p_topics.values(), key=lambda item: item[1])[0] if p_topics else None
         results.append({
             "author_id": cand_id,
             "name": peer['name'],
-            "similarity_score": sim_percentage,
+            "similarity_score": round(score * 100),
             "papers": peer['papers'],
-            "h_index": peer['h_index'],
-            "total_citations": int(peer['total_citations']),
-            "institution": peer['institution'],
-            "primary_topic": primary_topic,
-            "topic_overlap_pct": round(topic_score, 1),
-            "venue_overlap_pct": round(venue_score, 1),
+            "primary_topic": top_topic,
+            "topic_overlap_pct": round(topic_score * 100, 1),
+            "venue_overlap_pct": round(venue_score * 100, 1),
             "reasons": reasons[:3],
             "shared_topics": shared_topic_names[:3],
             "shared_venues": shared_venue_names[:3]
         })
 
-    results.sort(key=lambda x: x['similarity_score'], reverse=True)
+    results.sort(key=lambda x: (-x['similarity_score'], x['author_id']))
     return results[:limit]

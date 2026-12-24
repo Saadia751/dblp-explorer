@@ -131,21 +131,6 @@ def topic_detail(topic_id: int = Path(ge=1)):
     LIMIT 20
     """, (topic_id,))
 
-    # Top institutions in this topic
-    top_institutions = query("""
-    SELECT 
-        i.institution_id,
-        i.name,
-        i.short_name,
-        i.country,
-        it.publication_count as papers
-    FROM institution_topics it
-    JOIN institutions i USING(institution_id)
-    WHERE it.topic_id = ?
-    ORDER BY it.publication_count DESC, i.institution_id
-    LIMIT 10
-    """, (topic_id,))
-
     # Top venues in this topic
     top_venues = query("""
     SELECT 
@@ -186,7 +171,6 @@ def topic_detail(topic_id: int = Path(ge=1)):
     return dict(
         **topic,
         top_researchers=top_researchers,
-        top_institutions=top_institutions,
         top_venues=top_venues,
         yearly_growth=years,
         related_topics=related

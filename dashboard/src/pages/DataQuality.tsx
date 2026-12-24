@@ -24,7 +24,7 @@ export default function DataQuality() {
 if (loading) return <div className="resource-state">Checking the database...</div>
 if (error || !data) return <div className="resource-state error" role="alert"><p>{error || 'Data quality information is unavailable.'}</p><button type="button" onClick={() => setAttempt(value => value + 1)}>Try again</button></div>
 
-  const { health, audits, source_conflicts = [] } = data
+  const { health, audits, formulas } = data
 
   return (
     <div className="data-quality-page">
@@ -47,7 +47,7 @@ if (error || !data) return <div className="resource-state error" role="alert"><p
       {/* Metadata Completeness Audits */}
       <ChartCard
         title="Metadata completeness"
-        description="See which fields are complete, which values are missing, and how well records link to one another."
+        description="Measured from the database: the share of publications that have each field."
       >
         <div className="dq-audit-grid">
           {audits.map(a => (
@@ -59,63 +59,32 @@ if (error || !data) return <div className="resource-state error" role="alert"><p
               <div className="dq-audit-bar-wrapper">
                 <div className="dq-audit-bar-bg" role="meter" aria-label={a.metric} aria-valuemin={0} aria-valuemax={100} aria-valuenow={a.completeness_percentage}>
                   <div
-                    className={`dq-audit-bar-fill ${a.status.toLowerCase()}`}
+                    className="dq-audit-bar-fill"
                     style={{ width: `${a.completeness_percentage}%` }}
                   />
                 </div>
                 <span className="dq-audit-pct">{a.completeness_percentage.toFixed(1)}%</span>
               </div>
-              <span className={`dq-audit-status status-${a.status.toLowerCase()}`}>
-                {a.status.toUpperCase()}
-              </span>
+              <span className="dq-audit-detail">{a.detail}</span>
             </div>
           ))}
         </div>
       </ChartCard>
 
-      {/* Multi-Source Discrepancy & Conflict Resolution */}
-      {source_conflicts.length > 0 && (
-        <ChartCard
-        title="Conflicting records"
-        description="See how the system handles differences between research indexes."
-        >
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Research measure</th>
-                  <th>Compared External Sources</th>
-                  <th>Empirical Discrepancy Rate</th>
-                  <th>How differences are handled</th>
-                </tr>
-              </thead>
-              <tbody>
-                {source_conflicts.map((sc, idx) => (
-                  <tr key={idx}>
-                    <td>
-                      <strong>{sc.metric}</strong>
-                    </td>
-                    <td>
-                      <div className="dq-sources-chips">
-                        {sc.sources_compared.map(s => (
-                          <span key={s} className="dq-source-chip">{s}</span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="numeric">
-                      <span className="dq-discrepancy-pill">{sc.discrepancy_rate}</span>
-                    </td>
-                    <td>
-                      <span className="dq-resolution-text">{sc.resolution_strategy}</span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </ChartCard>
-      )}
-
+      <ChartCard
+        title="How scores are calculated"
+        description="These scores are project calculations on DBLP records. DBLP has no citation counts or affiliations, so none are shown."
+      >
+        <div className="dq-score-list">
+          {formulas.map(f => (
+            <section key={f.metric_id}>
+              <h3>{f.name}</h3>
+              <p>{f.interpretation}</p>
+              <p><strong>Limits:</strong> {f.limitations}</p>
+            </section>
+          ))}
+        </div>
+      </ChartCard>
     </div>
   )
 }

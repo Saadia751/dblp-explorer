@@ -33,15 +33,9 @@ export type ResearcherCatalogItem = {
   author_id: number
   name: string
   papers: number
-  total_citations: number
-  avg_citations_per_paper: number
-  h_index: number
-  citation_velocity: number
-  highly_cited_papers_count: number
   career_stage: string | null
   career_span: number | null
   primary_topic: string | null
-  institution: string | null
 }
 
 export type ResearcherCatalogPage = {
@@ -51,7 +45,7 @@ export type ResearcherCatalogPage = {
   offset: number
 }
 
-export type ResearcherSort = 'name' | 'papers' | 'total_citations' | 'h_index' | 'avg_citations_per_paper' | 'citation_velocity'
+export type ResearcherSort = 'name' | 'papers'
 
 export type Venue = {
   venue_id: number
@@ -91,15 +85,8 @@ export type AuthorProfile = {
   collaboration_ratio: number
   average_coauthors_per_paper: number
   productivity_breakdown: AuthorProductivityPoint[]
-  total_citations?: number
-  avg_citations_per_paper?: number
-  h_index?: number
-  citation_velocity?: number
-  institution?: string | null
-  institution_id?: number | null
   primary_topics?: { topic_id: number; topic_name: string; publication_count: number; share_percentage: number }[]
-  impact_profile?: ImpactProfile
-  career_intelligence?: CareerIntelligence
+  career_intelligence?: CareerIntelligence | null
 }
 
 export type VenueProfile = {
@@ -213,29 +200,12 @@ export type PublicationItem = {
   venue_id: number | null
   venue_name: string | null
   authors: PublicationAuthor[]
-  citations: number
   topics: { topic_id: number; topic_name: string; category: string }[]
   dblp_url?: string | null
 }
 
-export type ExternalEcosystemRecord = {
-  entity_type: string
-  entity_id: number
-  source: string
-  external_id: string
-  external_url: string
-  metric_key: string
-  metric_value: string
-  confidence: string
-  last_updated: string
-}
-
 export type PublicationDetail = PublicationItem & {
-  influential_citations: number
-  citation_velocity: number
   related_papers: PublicationItem[]
-  external_records?: ExternalEcosystemRecord[]
-  lineage_summary?: string | null
 }
 
 export type PublicationSearchResponse = {
@@ -292,7 +262,6 @@ export type Topic = {
 
 export type TopicProfile = Topic & {
   top_researchers: Author[]
-  top_institutions: { institution_id: number; name: string; short_name: string; country: string; papers: number }[]
   top_venues: Venue[]
   yearly_growth: TimelinePoint[]
   related_topics: { topic_id: number; topic_name: string; category: string; shared_papers: number }[]
@@ -306,27 +275,7 @@ export type TopicTimelinePoint = {
   count: number
 }
 
-// Institutions
-export type Institution = {
-  institution_id: number
-  name: string
-  short_name: string
-  country: string
-  type: string
-  publication_count: number
-  citation_count: number
-  h_index: number
-}
-
-export type InstitutionProfile = Institution & {
-  top_researchers: Author[]
-  top_topics: { topic_id: number; topic_name: string; category: string; papers: number }[]
-  top_venues: Venue[]
-  yearly_activity: TimelinePoint[]
-  collaborating_institutions: { institution_id: number; name: string; short_name: string; country: string; shared_papers: number }[]
-}
-
-// Author Momentum & Impact
+// Author Momentum
 export type AuthorMomentumItem = {
   author_id: number
   name: string
@@ -351,46 +300,7 @@ export type AuthorMomentumPage = {
   offset: number
 }
 
-export type AuthorImpactItem = {
-  author_id: number
-  name: string
-  papers: number
-  total_publications?: number
-  total_citations: number
-  avg_citations_per_paper: number
-  h_index: number
-  citation_velocity: number
-  highly_cited_papers_count: number
-}
-
-// 1. Research Impact Intelligence
-export type RawImpactMetrics = {
-  total_citations: number
-  h_index: number
-  citation_velocity: number
-  highly_cited_papers: number
-  avg_citations_per_paper: number
-  open_preprints: number
-  industry_references: number
-  patent_citations_est: number
-}
-
-export type ImpactProfile = {
-  overall_impact_score: number
-  impact_tier: string
-  academic_impact: number
-  technology_impact: number
-  open_science_impact: number
-  influence_growth: number
-  field_percentile: number
-  field_normalized_multiplier: number
-  primary_field: string
-  raw_metrics: RawImpactMetrics
-  main_drivers: string[]
-  methodology: string
-}
-
-// 2. Career Intelligence
+// Career Intelligence
 export type BreakthroughMoment = {
   year: number
   growth_pct: number
@@ -422,16 +332,13 @@ export type CareerIntelligence = {
   narrative: string
 }
 
-// 3. Researcher Similarity
+// Researcher Similarity
 export type SimilarResearcher = {
   author_id: number
   name: string
   similarity_score: number
   papers: number
-  h_index: number
-  total_citations: number
-  institution: string
-  primary_topic: string
+  primary_topic: string | null
   topic_overlap_pct: number
   venue_overlap_pct: number
   reasons: string[]
@@ -439,93 +346,13 @@ export type SimilarResearcher = {
   shared_venues: string[]
 }
 
-// 4. Field Normalization
-export type ResearchField = {
-  field_id: number
-  name: string
-  slug: string
-  description: string
-  icon: string
-}
-
-export type FieldStatistics = {
-  field_id: number
-  field_name: string
-  publication_count: number
-  author_count: number
-  total_citations: number
-  avg_citations_per_paper: number
-  avg_citations_per_author: number
-  avg_publications_per_author: number
-  avg_growth_rate: number
-  avg_authors_per_paper: number
-}
-
-export type FieldNormalizedAuthor = {
-  author_id: number
-  name: string
-  papers: number
-  total_citations: number
-  h_index: number
-  citation_velocity: number
-  primary_field: string
-  field_adjusted_impact: number
-  field_adjusted_productivity: number
-  field_percentile: number
-  raw_rank?: number | null
-  normalized_rank?: number | null
-}
-
-// 6. Benchmarking
-export type BenchmarkMetric = {
-  metric_name: string
-  label: string
-  entity1_value: number
-  entity2_value: number
-  entity1_display: string
-  entity2_display: string
-  advantage: string
-  advantage_pct?: number | null
-}
-
-export type BenchmarkSpecialization = {
-  topic_name: string
-  category: string
-  entity1_share: number
-  entity2_share: number
-}
-
-export type BenchmarkPreset = {
-  id: string
-  type: string
-  name: string
-  entity1_id: string
-  entity2_id: string
-  description: string
-}
-
-export type BenchmarkReport = {
-  comparison_type: string
-  entity1_id: string
-  entity1_name: string
-  entity2_id: string
-  entity2_name: string
-  period: string
-  executive_summary: string
-  metrics: BenchmarkMetric[]
-  specializations: BenchmarkSpecialization[]
-  top_scholars_entity1: { author_id: number; name: string; papers: number; citations?: number }[]
-  top_scholars_entity2: { author_id: number; name: string; papers: number; citations?: number }[]
-}
-
-// 7. Data Quality & Trust
+// Data Quality & Trust
 export type DatabaseHealth = {
   total_publications: number
   total_authors: number
   total_venues: number
   total_collaborations: number
   active_years_span: string
-  last_updated: string
   storage_engine: string
   dataset_source: string
 }
@@ -534,7 +361,7 @@ export type MetadataCompletenessAudit = {
   dimension: string
   metric: string
   completeness_percentage: number
-  status: string
+  detail: string
 }
 
 export type MetricFormulaDoc = {
@@ -548,52 +375,10 @@ export type MetricFormulaDoc = {
   confidence_level: string
 }
 
-export type ExternalSourceCoverage = {
-  source_name: string
-  category: string
-  coverage_pct: number
-  records_count: string
-  sync_status: string
-  last_synced: string
-}
-
-export type ConflictResolutionItem = {
-  metric: string
-  sources_compared: string[]
-  discrepancy_rate: string
-  resolution_strategy: string
-}
-
 export type DataQualityResponse = {
   health: DatabaseHealth
   audits: MetadataCompletenessAudit[]
   formulas: MetricFormulaDoc[]
-  external_sources?: ExternalSourceCoverage[]
-  source_conflicts?: ConflictResolutionItem[]
-}
-
-// 8. Semantic Search
-export type SemanticSearchItem = {
-  entity_type: string
-  entity_id: number
-  title: string
-  subtitle?: string | null
-  year?: number | null
-  venue?: string | null
-  citations?: number | null
-  relevance_score: number
-  match_type: string
-  href: string
-}
-
-export type SemanticSearchResponse = {
-  query: string
-  total_results: number
-  papers: SemanticSearchItem[]
-  researchers: SemanticSearchItem[]
-  institutions: SemanticSearchItem[]
-  topics: SemanticSearchItem[]
-  top_matches: SemanticSearchItem[]
 }
 
 export type AssistantStatus = 'answered' | 'ambiguous' | 'not_found' | 'insufficient_evidence' | 'outside_scope' | 'unavailable'
@@ -607,93 +392,6 @@ export type AssistantResponse = {
   claims: { claim_id: string; text: string; source_refs: string[]; calculation_refs: number[] }[]
   is_all_papers?: boolean
   export_query?: string | null
-}
-
-// 9. Predictive Research Forecasting Engine
-export type TopicForecast = {
-  topic_id: number
-  topic_name: string
-  category: string
-  publication_growth: number
-  growth_acceleration: number
-  researcher_inflow: number
-  new_researchers_count: number
-  citation_momentum: number
-  venue_adoption_level: string
-  collaboration_expansion: number
-  opportunity_score: number
-  trend_status: string
-  forecast_summary: string
-  strategic_recommendation: string
-}
-
-export type BreakoutResearcher = {
-  author_id: number
-  name: string
-  momentum_score: number
-  velocity_multiplier: number
-  primary_topic: string
-  papers: number
-  citations: number
-  career_stage: string
-  acceleration_reason: string
-}
-
-export type ForecastOverviewResponse = {
-  forecast_horizon: string
-  total_topics_monitored: number
-  macro_outlook: string
-  emerging_fields: TopicForecast[]
-  declining_fields: TopicForecast[]
-  accelerating_fields: TopicForecast[]
-  breakout_researchers: BreakoutResearcher[]
-}
-
-// 10. Paper Citation Lineage & Idea Evolution
-export type LineageNode = {
-  id: string
-  publication_id: number
-  title: string
-  year: number
-  authors: string[]
-  venue?: string | null
-  citations: number
-  influential_citations: number
-  topic?: string | null
-  impact_score: number
-  era: string
-  role: string
-}
-
-export type LineageEdge = {
-  source: string
-  target: string
-  citation_year: number
-  citation_strength: number
-  influence_type: string
-}
-
-export type LineageFoundationalRoot = {
-  publication_id: number
-  title: string
-  year: number
-  lead_author: string
-  citations: number
-  centrality_score: number
-  why_foundational: string
-}
-
-export type PaperLineageResponse = {
-  target_publication_id: number
-  target_title: string
-  target_year: number
-  total_ancestors: number
-  total_descendants: number
-  foundational_roots: LineageFoundationalRoot[]
-  lineage_summary: string
-  nodes: LineageNode[]
-  edges: LineageEdge[]
-  eras: { era: string; count: number; color: string }[]
 }
 
 const GET_CACHE_TTL_MS = 60_000
@@ -881,19 +579,7 @@ export const api = {
   },
   topic: (id: string | number, signal?: AbortSignal) => get<TopicProfile>(`/api/topics/${id}`, signal),
 
-  // Institutions
-  institutions: (params?: { sort?: string; order?: string; country?: string; type?: string; limit?: number }, signal?: AbortSignal) => {
-    const q = new URLSearchParams()
-    if (params?.sort) q.set('sort', params.sort)
-    if (params?.order) q.set('order', params.order)
-    if (params?.country) q.set('country', params.country)
-    if (params?.type) q.set('type', params.type)
-    if (params?.limit) q.set('limit', String(params.limit))
-    return get<Institution[]>(`/api/institutions?${q}`, signal)
-  },
-  institution: (id: string | number, signal?: AbortSignal) => get<InstitutionProfile>(`/api/institutions/${id}`, signal),
-
-  // Author Momentum & Impact
+  // Author Momentum
   authorsMomentum: (params?: { limit?: number; offset?: number; sort_by?: string; order?: string; career_stage?: string }, signal?: AbortSignal) => {
     const q = new URLSearchParams()
     if (params?.limit) q.set('limit', String(params.limit))
@@ -903,8 +589,6 @@ export const api = {
     if (params?.career_stage) q.set('career_stage', params.career_stage)
     return get<AuthorMomentumPage>(`/api/authors/momentum?${q}`, signal)
   },
-  authorsMostCited: (limit = 50, signal?: AbortSignal) => get<AuthorImpactItem[]>(`/api/authors/most-cited?limit=${limit}`, signal),
-  authorsHighestImpact: (limit = 50, signal?: AbortSignal) => get<AuthorImpactItem[]>(`/api/authors/highest-impact?limit=${limit}`, signal),
 
   // Publications Search & Detail
   publicationsSearch: (params?: { q?: string; author_id?: number; topic_id?: number; venue_id?: number; start_year?: number; end_year?: number; sort_by?: string; sort_order?: 'asc' | 'desc'; limit?: number; offset?: number }, signal?: AbortSignal) => {
@@ -923,40 +607,12 @@ export const api = {
   },
   publication: (id: string | number, signal?: AbortSignal) => get<PublicationDetail>(`/api/publications/${id}`, signal),
 
-  // Strategic Intelligence — Impact, Career, Similarity
-  authorImpact: (id: string | number, signal?: AbortSignal) => get<ImpactProfile>(`/api/authors/${id}/impact`, signal),
+  // Career and Similarity
   authorCareer: (id: string | number, signal?: AbortSignal) => get<CareerIntelligence>(`/api/authors/${id}/career`, signal),
   authorSimilar: (id: string | number, limit = 6, signal?: AbortSignal) => get<SimilarResearcher[]>(`/api/authors/${id}/similar?limit=${limit}`, signal),
-  authorsFieldNormalized: (limit = 50, fieldId?: number, signal?: AbortSignal) =>
-    get<FieldNormalizedAuthor[]>(`/api/authors/field-normalized?limit=${limit}${fieldId ? `&field_id=${fieldId}` : ''}`, signal),
-
-  // Field Intelligence
-  fields: (signal?: AbortSignal) => get<FieldStatistics[]>('/api/fields', signal),
-  fieldDefinitions: (signal?: AbortSignal) => get<ResearchField[]>('/api/fields/definitions', signal),
-  fieldDetail: (id: string | number, signal?: AbortSignal) => get<{ field: FieldStatistics; topics: any[]; top_venues: Venue[]; top_institutions: any[] }>(`/api/fields/${id}`, signal),
-
-  // Benchmarking Mode
-  benchmarkPresets: (signal?: AbortSignal) => get<BenchmarkPreset[]>('/api/benchmark/presets', signal),
-  benchmarkCompare: (params: { type: string; entity1: string; entity2: string; topic_id?: number }, signal?: AbortSignal) => {
-    const q = new URLSearchParams({ type: params.type, entity1: params.entity1, entity2: params.entity2 })
-    if (params.topic_id) q.set('topic_id', String(params.topic_id))
-    return get<BenchmarkReport>(`/api/benchmark/compare?${q}`, signal)
-  },
 
   // Data Quality & Trust
   dataQuality: (signal?: AbortSignal) => get<DataQualityResponse>('/api/data-quality', signal),
   dataQualityHealth: (signal?: AbortSignal) => get<DatabaseHealth>('/api/data-quality/health', signal),
-  dataQualityTransparency: (signal?: AbortSignal) => get<MetricFormulaDoc[]>('/api/data-quality/transparency', signal),
-
-  // Predictive Research Forecasting
-  forecastOverview: (signal?: AbortSignal) => get<ForecastOverviewResponse>('/api/forecast/overview', signal),
-  topicForecast: (id: string | number, signal?: AbortSignal) => get<TopicForecast>(`/api/forecast/topic/${id}`, signal),
-  breakoutResearchers: (limit = 10, signal?: AbortSignal) => get<BreakoutResearcher[]>(`/api/forecast/breakout-researchers?limit=${limit}`, signal),
-
-  // Paper Citation Lineage
-  publicationLineage: (id: string | number, signal?: AbortSignal) => get<PaperLineageResponse>(`/api/publications/${id}/lineage`, signal),
-
-  // Semantic Hybrid Search
-  semanticSearch: (query: string, limit = 10, signal?: AbortSignal) =>
-    get<SemanticSearchResponse>(`/api/search/semantic?q=${encodeURIComponent(query)}&limit=${limit}`, signal)
+  dataQualityTransparency: (signal?: AbortSignal) => get<MetricFormulaDoc[]>('/api/data-quality/transparency', signal)
 }

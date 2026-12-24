@@ -1,17 +1,10 @@
-"""Researcher Career Intelligence Service.
-
-Extracts career trajectory insights:
-- Career stage classification (Early-Career, Growth Phase, Breakthrough Phase, Mature Phase).
-- Peak breakthrough moments detection with quantifiable signals.
-- Topic transition eras across the researcher's publication history.
-- Editorial research narrative synthesis.
-"""
+"""Describe a researcher's career from the dates, topics and coauthors of their DBLP papers."""
 from typing import Any
 from .duckdb import query
 
 
-def compute_career_intelligence(author_id: int) -> dict[str, Any]:
-    """Analyze career trajectory, breakthrough periods, topic transitions, and synthesize narrative."""
+def compute_career_intelligence(author_id: int) -> dict[str, Any] | None:
+    """Return career stage, activity spikes and topic changes, or None without dated papers."""
     # 1. Author yearly publications and co-authors
     years_data = query("""
     WITH author_pubs AS (
@@ -37,18 +30,7 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any]:
     """, (author_id,))
 
     if not years_data:
-        return {
-            "career_stage": "Early-Career",
-            "career_stage_description": "Early-career researcher establishing initial publication footprint.",
-            "career_span_years": 1,
-            "first_year": 2025,
-            "latest_year": 2025,
-            "peak_year": 2025,
-            "peak_papers": 1,
-            "breakthrough_moments": [],
-            "topic_transitions": [],
-            "narrative": "Recently active researcher establishing foundational contributions in computer science."
-        }
+        return None
 
     first_year = years_data[0]['year']
     latest_year = years_data[-1]['year']
@@ -57,6 +39,20 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any]:
     peak_entry = max(years_data, key=lambda x: x['papers'])
     peak_year = peak_entry['year']
     peak_papers = peak_entry['papers']
+
+    # Coauthors counted in the year of their first joint paper
+    new_coauthors_by_year = {r['first_year']: r['n'] for r in query("""
+    SELECT first_year, COUNT(*) AS n
+    FROM (
+        SELECT pa2.author_id, MIN(p.year) AS first_year
+        FROM publication_authors pa
+        JOIN publications p USING(publication_id)
+        JOIN publication_authors pa2 USING(publication_id)
+        WHERE pa.author_id = ? AND pa2.author_id <> pa.author_id AND p.year IS NOT NULL
+        GROUP BY pa2.author_id
+    )
+    GROUP BY first_year
+    """, (author_id,))}
 
     # 2. Topic distribution over time
     topic_history = query("""
@@ -83,22 +79,22 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any]:
     ORDER BY atp.publication_count DESC
     LIMIT 3
     """, (author_id,))
-    top_topic_names = [t['topic_name'] for t in overall_topics] or ['Computer Science']
-    primary_domain = overall_topics[0]['topic_name'] if overall_topics else 'Computer Science'
+    top_topic_names = [t['topic_name'] for t in overall_topics] or ['no matched topic']
+    primary_domain = top_topic_names[0]
 
     # 3. Detect Career Stage
     if career_span <= 7:
         stage = "Early-Career"
-        stage_desc = f"Establishing initial body of work ({career_span} active years since {first_year})."
+        stage_desc = f"First paper in {first_year}; {career_span} years between first and latest paper."
     elif career_span <= 15:
         stage = "Growth Phase"
-        stage_desc = f"Expanding research program and collaborative network ({career_span} active years)."
+        stage_desc = f"{career_span} years between first and latest paper."
     elif any(y['year'] >= 2018 and y['papers'] >= 15 for y in years_data):
         stage = "Breakthrough Phase"
-        stage_desc = f"Experiencing pronounced output acceleration and community leadership ({career_span} active years)."
+        stage_desc = f"{career_span} years between first and latest paper, with at least 15 papers in one year since 2018."
     else:
         stage = "Mature Phase"
-        stage_desc = f"Distinguished senior career spanning {career_span} years ({first_year}–{latest_year})."
+        stage_desc = f"{career_span} years between first and latest paper ({first_year}–{latest_year})."
 
     # 4. Breakthrough Moments Detection
     breakthrough_moments = []
@@ -110,14 +106,14 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any]:
         growth = ((curr['papers'] - prev['papers']) / max(prev['papers'], 1)) * 100.0
 
         if growth >= 80.0 and curr['papers'] >= 4:
-            new_coauthors = max(1, curr['total_coauthorships'] - prev['total_coauthorships'])
+            new_coauthors = new_coauthors_by_year.get(year, 0)
             topics_in_year = [th['topic_name'] for th in topic_history if th['year'] == year]
             focus_topic = topics_in_year[0] if topics_in_year else primary_domain
 
             signals = [
-                f"+{int(round(growth))}% annual publication acceleration ({curr['papers']} papers)",
-                f"Expanded team with {new_coauthors} new collaborative co-authorships",
-                f"Concentrated contributions in {focus_topic}"
+                f"{curr['papers']} papers, up from {prev['papers']} in {prev['year']}",
+                f"{new_coauthors} first-time coauthors",
+                f"Most frequent topic: {focus_topic}"
             ]
             breakthrough_moments.append({
                 "year": year,
@@ -126,7 +122,7 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any]:
                 "new_coauthors": new_coauthors,
                 "focus_topic": focus_topic,
                 "signals": signals,
-                "description": f"Major acceleration in {year}: +{int(round(growth))}% output surge with {new_coauthors} new co-authorships in {focus_topic}."
+                "description": f"{curr['papers']} papers in {year}, up from {prev['papers']} in {prev['year']}, with {new_coauthors} first-time coauthors."
             })
 
     # Sort breakthrough moments by growth and take top 2
@@ -144,47 +140,42 @@ def compute_career_intelligence(author_id: int) -> dict[str, Any]:
         late_focus = max(set(late_topics), key=late_topics.count) if late_topics else (top_topic_names[1] if len(top_topic_names) > 1 else top_topic_names[0])
 
         eras.append({
-            "era_name": "Foundational Era",
+            "era_name": "First half of career",
             "start_year": first_year,
             "end_year": mid_split - 1,
             "primary_focus": early_focus,
-            "description": f"Early research agenda concentrated on {early_focus}."
+            "description": f"Most frequent topic: {early_focus}."
         })
         eras.append({
-            "era_name": "Expansion & Frontier Era",
+            "era_name": "Second half of career",
             "start_year": mid_split,
             "end_year": latest_year,
             "primary_focus": late_focus,
-            "description": f"Strategic pivot and scale toward {late_focus}."
+            "description": f"Most frequent topic: {late_focus}."
         })
     else:
         eras.append({
-            "era_name": "Current Research Horizon",
+            "era_name": "Whole career",
             "start_year": first_year,
             "end_year": latest_year,
             "primary_focus": primary_domain,
-            "description": f"Active scholarly program focused primarily on {primary_domain}."
+            "description": f"Most frequent topic: {primary_domain}."
         })
 
-    # 6. Editorial Research Narrative Synthesis
+    # 6. Summary sentence
     author_row = query("SELECT name FROM authors WHERE author_id = ?", (author_id,))
     author_name = author_row[0]['name'] if author_row else "This researcher"
 
-    if top_breakthroughs:
-        bt = top_breakthroughs[0]
-        bt_text = f" A pivotal career acceleration materialized in {bt['year']} (+{int(round(bt['growth_pct']))}% surge to {bt['papers_in_year']} publications), driven by heightened activity in {bt['focus_topic']}."
-    else:
-        bt_text = f" Career productivity reached an apex in {peak_year} with {peak_papers} peer-reviewed publications."
-
     if len(eras) >= 2 and eras[0]['primary_focus'] != eras[1]['primary_focus']:
-        transition_text = f" Scientifically, {author_name.split()[-1]} transitioned from foundational work in {eras[0]['primary_focus']} toward {eras[1]['primary_focus']} after {eras[1]['start_year']}."
+        topic_text = f" The most frequent topic changed from {eras[0]['primary_focus']} to {eras[1]['primary_focus']} in the second half of that period."
+    elif overall_topics:
+        topic_text = f" The most frequent topic is {primary_domain}."
     else:
-        transition_text = f" Throughout this tenure, primary scientific depth has centered on {primary_domain}."
+        topic_text = ""
 
     narrative = (
-        f"{author_name}'s research career spans {career_span} active publication years ({first_year}–{latest_year}), "
-        f"accumulating {total_papers:,} indexed papers.{transition_text}{bt_text} "
-        f"Currently classified in the {stage} tier, demonstrating consistent institutional engagement and active cross-disciplinary partnerships."
+        f"{author_name} has {total_papers:,} dated papers in DBLP from {first_year} to {latest_year}.{topic_text} "
+        f"The busiest year was {peak_year}, with {peak_papers} papers."
     )
 
     return {

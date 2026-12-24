@@ -65,24 +65,6 @@ class IntelligenceAPI(TestCase):
         c.execute('CREATE TABLE venue_topics(venue_id BIGINT, topic_id BIGINT, publication_count BIGINT, share_percentage FLOAT)')
         c.execute("INSERT INTO venue_topics VALUES (1, 1, 5, 50.0), (2, 2, 4, 40.0)")
 
-        # Citations & Impact Fixtures
-        c.execute('CREATE TABLE publication_citations(publication_id BIGINT PRIMARY KEY, citations INT, influential_citations INT, citation_velocity FLOAT)')
-        c.execute("INSERT INTO publication_citations VALUES (1, 45, 8, 4.5), (2, 12, 2, 1.2), (3, 120, 25, 12.0), (4, 5, 1, 1.0), (5, 80, 15, 8.0), (6, 0, 0, 0.0), (7, 0, 0, 0.0), (8, 2, 0, 0.2), (9, 30, 6, 3.0)")
-        c.execute('CREATE TABLE author_impact_stats(author_id BIGINT PRIMARY KEY, total_citations BIGINT, avg_citations_per_paper FLOAT, h_index INT, citation_velocity FLOAT, highly_cited_papers_count INT)')
-        c.execute("INSERT INTO author_impact_stats VALUES (1, 182, 36.4, 3, 18.7, 1), (2, 57, 28.5, 2, 5.7, 0), (3, 205, 51.2, 4, 21.0, 1), (4, 30, 30.0, 1, 3.0, 0), (5, 0, 0.0, 0, 0.0, 0)")
-
-        # Institutions Fixtures
-        c.execute('CREATE TABLE institutions(institution_id BIGINT PRIMARY KEY, name VARCHAR, short_name VARCHAR, country VARCHAR, type VARCHAR, publication_count BIGINT, citation_count BIGINT, h_index INT)')
-        c.execute("INSERT INTO institutions VALUES (1, 'Stanford University', 'Stanford', 'United States', 'University', 500, 12500, 45), (2, 'MIT', 'MIT', 'United States', 'University', 600, 14000, 50)")
-        c.execute('CREATE TABLE author_institutions(author_id BIGINT, institution_id BIGINT)')
-        c.execute("INSERT INTO author_institutions VALUES (1, 1), (2, 1), (3, 2), (4, 2)")
-        c.execute('CREATE TABLE institution_collaboration(institution1_id BIGINT, institution2_id BIGINT, weight BIGINT)')
-        c.execute("INSERT INTO institution_collaboration VALUES (1, 2, 15)")
-        c.execute('CREATE TABLE institution_year_stats(institution_id BIGINT, year INT, publication_count BIGINT)')
-        c.execute("INSERT INTO institution_year_stats VALUES (1, 2020, 40), (1, 2021, 55), (2, 2020, 50), (2, 2021, 65)")
-        c.execute('CREATE TABLE institution_topics(institution_id BIGINT, topic_id BIGINT, publication_count BIGINT)')
-        c.execute("INSERT INTO institution_topics VALUES (1, 1, 25), (2, 1, 30), (2, 2, 20)")
-
         # Momentum Fixtures
         c.execute('CREATE TABLE author_momentum(author_id BIGINT, name VARCHAR, momentum_rank INT, momentum_score FLOAT, damped_growth_rate FLOAT, raw_growth_rate FLOAT, recent_publications INT, historical_publications INT, recent_collaborators INT, career_stage VARCHAR, career_span INT, primary_topic VARCHAR, explanation VARCHAR)')
         c.execute("INSERT INTO author_momentum VALUES (3, 'New Researcher', 1, 1250.5, 300.0, 300.0, 4, 1, 2, 'Early-Career', 4, 'Computer Vision', 'Ranked #1 with Momentum Score 1250.5: +300.0% acceleration, 4 papers published, 2 active co-authors, Early-Career researcher active in Computer Vision.')")
@@ -329,7 +311,6 @@ class IntelligenceAPI(TestCase):
         self.assertEqual(detail['topic_name'], 'Artificial Intelligence')
         self.assertIn('top_researchers', detail)
         self.assertIn('top_venues', detail)
-        self.assertIn('top_institutions', detail)
         self.assertIn('yearly_growth', detail)
 
     def test_publications_search_and_detail(self):
@@ -338,43 +319,96 @@ class IntelligenceAPI(TestCase):
         self.assertTrue(len(search_res['items']) > 0)
         self.assertEqual(search_res['items'][0]['publication_id'], 1)
         self.assertIn('authors', search_res['items'][0])
-        self.assertIn('citations', search_res['items'][0])
 
         detail = self.get('/api/publications/1')
         self.assertEqual(detail['publication_id'], 1)
         self.assertIn('authors', detail)
-        self.assertIn('citations', detail)
-        self.assertIn('influential_citations', detail)
-        self.assertIn('citation_velocity', detail)
 
-    def test_institutions_endpoints(self):
-        insts = self.get('/api/institutions')
-        self.assertIsInstance(insts, list)
-        self.assertTrue(len(insts) >= 2)
-        self.assertIn('publication_count', insts[0])
-
-        detail = self.get('/api/institutions/1')
-        self.assertEqual(detail['name'], 'Stanford University')
-        self.assertIn('top_researchers', detail)
-        self.assertIn('top_topics', detail)
-        self.assertIn('collaborating_institutions', detail)
-
-    def test_momentum_and_citations_rankings(self):
+    def test_momentum_ranking(self):
         momentum = self.get('/api/authors/momentum')
         self.assertIn('items', momentum)
         self.assertTrue(len(momentum['items']) > 0)
         self.assertEqual(momentum['items'][0]['name'], 'New Researcher')
         self.assertIn('explanation', momentum['items'][0])
 
-        most_cited = self.get('/api/authors/most-cited?limit=5')
-        self.assertIsInstance(most_cited, list)
-        self.assertTrue(len(most_cited) > 0)
-        self.assertIn('total_citations', most_cited[0])
+    INVENTED_FIELDS = {
+        'citations', 'influential_citations', 'citation_velocity', 'total_citations', 'h_index',
+        'avg_citations_per_paper', 'highly_cited_papers_count', 'impact_profile', 'institution',
+        'institution_id', 'top_institutions', 'external_records', 'lineage_summary',
+        'external_sources', 'source_conflicts', 'last_updated',
+    }
 
-        highest_impact = self.get('/api/authors/highest-impact?limit=5')
-        self.assertIsInstance(highest_impact, list)
-        self.assertTrue(len(highest_impact) > 0)
-        self.assertIn('h_index', highest_impact[0])
+    def _keys(self, value):
+        if isinstance(value, dict):
+            return set(value).union(*(self._keys(v) for v in value.values()))
+        if isinstance(value, list):
+            return set().union(*(self._keys(v) for v in value))
+        return set()
+
+    def test_responses_have_no_citations_affiliations_or_external_ids(self):
+        for url in ('/api/authors/1', '/api/authors/catalog', '/api/authors/1/similar',
+                    '/api/publications/1', '/api/publications/search', '/api/topics/1',
+                    '/api/search?q=Learning', '/api/data-quality'):
+            with self.subTest(url=url):
+                self.assertEqual(self._keys(self.get(url)) & self.INVENTED_FIELDS, set())
+
+    def test_endpoints_built_on_invented_data_are_gone(self):
+        paths = app.openapi()['paths']
+        for prefix in ('/api/institutions', '/api/forecast', '/api/benchmark', '/api/knowledge-graph',
+                       '/api/fields', '/api/search/semantic'):
+            with self.subTest(prefix=prefix):
+                self.assertFalse([path for path in paths if path.startswith(prefix)])
+        for url in ('/api/publications/1/lineage', '/api/authors/1/impact'):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 404)
+        for url in ('/api/authors/catalog?sort_by=total_citations', '/api/publications/search?sort_by=citations'):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 422)
+
+    def test_publications_default_to_newest_first_with_undated_last(self):
+        years = [p['year'] for p in self.get('/api/publications/search')['items']]
+        self.assertIsNone(years[-1])
+        self.assertEqual(years[:-1], sorted(years[:-1], reverse=True))
+
+    def test_data_quality_is_measured_from_the_database(self):
+        audits = {a['metric']: a for a in self.get('/api/data-quality')['audits']}
+        self.assertEqual(audits['Has a publication year']['completeness_percentage'], 88.89)
+        self.assertEqual(audits['Has a publication year']['detail'], '8 of 9')
+        self.assertEqual(audits['Linked to at least one author']['completeness_percentage'], 100.0)
+        self.assertEqual(audits['Matched to a title-based topic']['detail'], '3 of 9')
+
+    def test_career_needs_dated_papers_and_counts_first_time_coauthors(self):
+        self.assertIsNone(self.get('/api/authors/5')['career_intelligence'])
+        self.assertEqual(self.client.get('/api/authors/5/career').status_code, 404)
+        career = self.get('/api/authors/1/career')
+        self.assertEqual((career['first_year'], career['latest_year']), (2000, self.end))
+        self.assertIn('Same Name has 4 dated papers', career['narrative'])
+
+    def test_similarity_uses_real_overlap(self):
+        with duckdb.connect(str(self.path)) as db:
+            db.execute('INSERT INTO author_topics VALUES (2, 1, 2, 100.0), (4, 1, 1, 100.0)')
+        clear_cache()
+        try:
+            peers = {p['author_id']: p for p in self.get('/api/authors/1/similar')}
+        finally:
+            with duckdb.connect(str(self.path)) as db:
+                db.execute('DELETE FROM author_topics WHERE author_id IN (2, 4)')
+            clear_cache()
+        # Author 2: same topic, same only venue, direct coauthor, career 2 years against 1 + (end - 2000).
+        span = self.end - 2000 + 1
+        expected = round(100 * (0.40 + 0.25 + 0.20 + 0.15 * max(0, 1 - (span - 2) / 25)))
+        self.assertEqual(peers[2]['similarity_score'], expected)
+        # Author 4 shares the topic only, so there is no artificial minimum score.
+        self.assertEqual(peers[4]['venue_overlap_pct'], 0.0)
+        self.assertLess(peers[4]['similarity_score'], 50)
+
+    def test_betweenness_is_normalized_to_one(self):
+        from backend.app.services.graph_analytics import compute_network_intelligence
+        nodes = [{'id': i, 'name': i, 'publications': 1, 'collaborators': 1} for i in 'abcd']
+        edges = [{'source': 'a', 'target': other, 'weight': 1} for other in 'bcd']
+        enriched, _, _ = compute_network_intelligence(nodes, edges, 'a')
+        center = next(n for n in enriched if n['id'] == 'a')
+        self.assertEqual(center['betweenness_centrality'], 1.0)
 
     def test_momentum_without_title_classification_is_nullable(self):
         with duckdb.connect(str(self.path)) as db:
@@ -402,7 +436,7 @@ class IntelligenceAPI(TestCase):
         self.assertIn('pagerank', first_node)
 
     def test_assistant_query_endpoint(self):
-        # Compare institutions query
+        # Question outside the data
         r = self.client.post('/api/assistant/query', json={'query': 'Compare Stanford vs MIT'})
         self.assertEqual(r.status_code, 200)
         data = r.json()
