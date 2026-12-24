@@ -976,7 +976,7 @@ def _build_catalog_for_request(
         with closing(get_connection()) as conn:
             placeholders = ",".join("?" for _ in pids)
             rows = conn.execute(f"""
-                SELECT pa.publication_id, string_agg(a.name, ', ' ORDER BY pa.publication_id) as authors
+                SELECT pa.publication_id, string_agg(a.name, ', ' ORDER BY pa.rowid) as authors
                 FROM publication_authors pa
                 JOIN authors a ON pa.author_id = a.author_id
                 WHERE pa.publication_id IN ({placeholders})

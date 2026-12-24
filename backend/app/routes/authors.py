@@ -163,7 +163,7 @@ def longest_active(limit: int = Query(50, ge=1, le=100)):
            c.first_year, c.last_year, (c.last_year - c.first_year + 1) as career_span
     FROM career c
     JOIN author_stats a USING(author_id)
-    ORDER BY career_span DESC, a.publication_count DESC
+    ORDER BY career_span DESC, a.publication_count DESC, a.author_id
     LIMIT ?''', (limit,))
 
 
