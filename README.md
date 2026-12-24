@@ -7,7 +7,7 @@ A high-performance research intelligence platform and local agentic discovery as
 - **Hybrid Agentic RAG:** Dual-tier natural language research assistant powered by high-speed cloud inference (Groq `qwen/qwen3.8-27b`, ~400+ tokens/s) with seamless automatic fallback to local Ollama (`qwen2.5-coder:7b`) on CPU when offline.
 - **Text-to-SQL & Self-Correction:** Schema-aware query planner generating safe read-only DuckDB SQL with automated self-correction loops.
 - **Hybrid Retrieval:** Dense semantic retrieval (MiniLM embeddings + Faiss HNSW index) combined with lexical SQLite FTS5 across 8.73M publication titles.
-- **Deep Analytics Engine:** High-performance DuckDB analytics spanning publications, authors, institutions, venues, topics, and citation lineage.
+- **Deep Analytics Engine:** High-performance DuckDB analytics spanning publications, authors, venues, topics, and coauthorship.
 - **Interactive UI:** Modern React + TypeScript + Vite frontend with rich data visualizations (D3, Recharts), graph exploration, and verified calculation provenance.
 
 ## 🏗️ Architecture
@@ -35,30 +35,46 @@ DBLP_Project/
 
 ## 🚀 Quick Start
 
-### 1. Backend Setup
+The database is not in this repository. You build it from the public DBLP file, which needs several GB of free disk space.
+
+### 1. Install the backend
+
+Tested with Python 3.12.
+
 ```bash
-# Create and activate virtual environment
 python -m venv venv
-.\venv\Scripts\Activate.ps1
-
-# Install dependencies
-pip install fastapi uvicorn duckdb faiss-cpu sentence-transformers onnxruntime
+source venv/bin/activate        # Windows PowerShell: .\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 ```
 
-### 2. Run the Backend API
+### 2. Build the database
+
+Download `dblp.xml.gz` from [dblp.org/xml](https://dblp.org/xml/) and unpack it to `data/dblp.xml`. Then run:
+
 ```bash
-uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload
+python scripts/parse_dblp.py
+python scripts/build_collaboration_tables.py
+python scripts/build_intelligence_tables.py
 ```
 
-### 3. Frontend Dashboard
+### 3. Start the API and the dashboard
+
+```bash
+uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+In a second terminal:
+
 ```bash
 cd dashboard
 npm install
 npm run dev
 ```
 
+Open http://localhost:5173.
+
 ### 4. Agentic Assistant Configuration
-* **High-Speed Cloud Inference (Recommended):** Add your free [Groq](https://console.groq.com) API key to `.env`:
+* **High-Speed Cloud Inference (Recommended):** Copy `.env.example` to `.env` and add your [Groq](https://console.groq.com) API key:
   ```bash
   GROQ_API_KEY=gsk_...
   GROQ_MODEL=qwen/qwen3.8-27b
@@ -69,5 +85,21 @@ npm run dev
   ```
   *(The system automatically routes to local Ollama if offline or if the cloud API is unreachable).*
 
+The assistant's title search needs a separate index. See the notes at the top of `scripts/build_full_title_index.py`.
+
+## Data limits
+
+- DBLP has no citation counts, affiliations, or abstracts in its records. The dashboard shows none, and the assistant refuses questions about citations and affiliations.
+- Topics are matched from keywords in paper titles, so many papers have no topic.
+- People who share a name can appear as one researcher.
+
+## Tests
+
+```bash
+python -m unittest backend.tests.test_api backend.tests.test_assistant_safety backend.tests.test_build_scripts
+```
+
+These use small made-up databases. The other test files need the full database.
+
 ## 🛡️ License
-MIT License.
+[MIT](LICENSE)
