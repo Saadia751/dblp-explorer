@@ -7,6 +7,7 @@ import { Empty, Loading, Name, PageHeader, Section } from '../components/Page'
 import { SearchBar } from '../components/SearchBar'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { useResource } from '../hooks/useResource'
+import { useCorpus } from '../lib/corpus'
 import { compact, count, full } from '../lib/format'
 import { navigate } from '../lib/navigate'
 import { useUrlState } from '../lib/urlState'
@@ -22,6 +23,7 @@ export default function Network({ search }: { search: string }) {
 
 function NetworkPage() {
   const [filters, setFilters] = useUrlState(DEFAULTS)
+  const corpus = useCorpus()
   const [showTable, setShowTable] = useState(false)
   const typedYears = useDebouncedValue(`${filters.start_year}|${filters.end_year}`, 500)
   const [start, end] = typedYears.split('|').map(y => YEAR.test(y) ? y : '')
@@ -54,7 +56,7 @@ function NetworkPage() {
         <label className="field"><span>People shown</span>
           <select value={filters.limit} onChange={e => setFilters({ limit: e.target.value })}>{[25, 50, 100, 250, 500].map(n => <option key={n} value={n}>Up to {n}</option>)}</select>
         </label>
-        <label className="field year"><span>From year</span><input type="number" inputMode="numeric" min={1800} max={2100} placeholder="1936" value={filters.start_year} onChange={e => setFilters({ start_year: e.target.value })} /></label>
+        <label className="field year"><span>From year</span><input type="number" inputMode="numeric" min={1800} max={2100} placeholder={String(corpus?.first_year ?? '')} value={filters.start_year} onChange={e => setFilters({ start_year: e.target.value })} /></label>
         <label className="field year"><span>To year</span><input type="number" inputMode="numeric" min={1800} max={2100} placeholder="Today" value={filters.end_year} onChange={e => setFilters({ end_year: e.target.value })} /></label>
         <label className="field"><span>Find in the network{found !== undefined && `, ${found} found`}</span><input type="search" placeholder="Name" value={filters.highlight} onChange={e => setFilters({ highlight: e.target.value })} /></label>
       </div>
@@ -86,10 +88,10 @@ function NetworkPage() {
 function WholeNetwork() {
   const state = useResource('network:stats', api.networkStats)
   const s = state.data
-  if (!s) return <Section title="The whole of DBLP"><Loading {...state} /></Section>
+  if (!s) return <Section title="All researchers together"><Loading {...state} /></Section>
   const pair = s.strongest_pair
   return (
-    <Section title="The whole of DBLP" note={`${compact(s.total_collaborations)} pairs of people have written together, ${s.avg_collaborators_per_researcher.toFixed(1)} coauthors per person on average${pair ? `. The closest pair is ${pair.author1} and ${pair.author2}, with ${full(pair.weight)} papers` : ''}.`}>
+    <Section title="All researchers together" note={`${compact(s.total_collaborations)} pairs of people have written together, ${s.avg_collaborators_per_researcher.toFixed(1)} coauthors per person on average${pair ? `. The closest pair is ${pair.author1} and ${pair.author2}, with ${full(pair.weight)} papers` : ''}.`}>
       <h3>Papers each pair wrote together</h3>
       <BarList items={s.weight_distribution.map(b => ({ label: b.bucket.replace('-', ' to ').replace('11+ papers', '11 papers or more'), value: `${b.percentage ?? 0}%, ${compact(b.count)} pairs`, share: b.percentage ?? 0 }))} />
     </Section>

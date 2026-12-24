@@ -208,7 +208,7 @@ td a { text-decoration-color: transparent; }
 .heatmap { min-width: 860px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .heatmap th { padding: 0 4px 8px; font-size: 12px; text-align: center; }
 .heatmap th:first-child { text-align: left; }
-.heatmap tbody th { padding: 0 12px 0 0; text-align: left; vertical-align: middle; font-size: 13px; color: var(--text); white-space: nowrap; }
+.heatmap tbody th { padding: 0 12px 0 0; text-align: left; vertical-align: middle; font-size: 13px; line-height: 16px; color: var(--text); min-width: 130px; max-width: 220px; }
 .heatmap td { height: 30px; padding: 0 3px; text-align: center; vertical-align: middle; border: 1px solid var(--bg); white-space: nowrap; }
 .heatmap td[data-strong='true'] { color: var(--bg); }
 .heat-key { margin-top: 10px; }

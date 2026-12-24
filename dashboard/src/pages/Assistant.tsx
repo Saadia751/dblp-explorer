@@ -8,11 +8,11 @@ const STATUS: Record<AssistantStatus, string> = {
   insufficient_evidence: 'DBLP does not have enough to answer this', outside_scope: 'The assistant cannot answer this', unavailable: 'Not available'
 }
 const KINDS = { author: 'Researcher', venue: 'Venue', paper: 'Paper', topic: 'Topic' }
-// These work with and without a language model.
+// These work with and without a language model, and with the sample data.
 const EXAMPLES = [
-  'How many papers did H. Vincent Poor publish?',
-  'Who are the coauthors of H. Vincent Poor?',
-  'Papers about graph neural networks',
+  'How many papers did Michael Stonebraker publish?',
+  'Who are the coauthors of Michael Stonebraker?',
+  'Show the publication trend for VLDB',
 ]
 
 function renderAnswerLine(line: string) {

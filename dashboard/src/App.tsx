@@ -138,6 +138,7 @@ export default function App() {
           <Suspense fallback={<Loading />}>{page(route.path, route.search)}</Suspense>
           <footer className="footer">
             <p>Data from the <a href="https://dblp.org" target="_blank" rel="noopener noreferrer">DBLP computer science bibliography</a>. It has no citation counts, so paper counts here show activity, not influence.</p>
+            {corpus && corpus.total_publications < 1_000_000 && <p>This database holds only a small part of DBLP, so its counts are lower than the real ones.</p>}
           </footer>
         </main>
       </div>

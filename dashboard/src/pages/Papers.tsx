@@ -7,7 +7,8 @@ import { Empty, Loading, PageHeader } from '../components/Page'
 import { SearchBar } from '../components/SearchBar'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { useResource } from '../hooks/useResource'
-import { count } from '../lib/format'
+import { useCorpus } from '../lib/corpus'
+import { compact, count } from '../lib/format'
 import { useUrlState } from '../lib/urlState'
 
 const DEFAULTS = { q: '', author: '', author_id: '', topic_id: '', start_year: '', end_year: '', sort_by: 'year', sort_order: 'desc', limit: '20', offset: '0', era: 'all' }
@@ -19,6 +20,7 @@ const YEAR = /^(19|20)\d\d$/
 
 export default function Papers() {
   const [filters, setFilters] = useUrlState(DEFAULTS)
+  const corpus = useCorpus()
   const [topics, setTopics] = useState<Topic[]>([])
   const change = (next: Partial<typeof DEFAULTS>) => setFilters({ offset: '0', ...next })
 
@@ -49,7 +51,7 @@ export default function Papers() {
 
   return (
     <>
-      <PageHeader title="Papers" note="Search 8.7 million titles, or narrow them by researcher, topic and year">
+      <PageHeader title="Papers" note={`Search ${corpus ? `${compact(corpus.total_publications)} ` : ''}titles, or narrow them by researcher, topic and year`}>
         <CopyLinkButton />
         <PrintButton />
       </PageHeader>
@@ -69,8 +71,8 @@ export default function Papers() {
             {topics.map(t => <option key={t.topic_id} value={t.topic_id}>{t.topic_name}</option>)}
           </select>
         </label>
-        <label className="field year"><span>From year</span><input type="number" inputMode="numeric" min={1936} max={2030} placeholder="1936" value={filters.start_year} onChange={e => change({ start_year: e.target.value })} /></label>
-        <label className="field year"><span>To year</span><input type="number" inputMode="numeric" min={1936} max={2030} placeholder="Today" value={filters.end_year} onChange={e => change({ end_year: e.target.value })} /></label>
+        <label className="field year"><span>From year</span><input type="number" inputMode="numeric" min={1800} max={2100} placeholder={String(corpus?.first_year ?? '')} value={filters.start_year} onChange={e => change({ start_year: e.target.value })} /></label>
+        <label className="field year"><span>To year</span><input type="number" inputMode="numeric" min={1800} max={2100} placeholder="Today" value={filters.end_year} onChange={e => change({ end_year: e.target.value })} /></label>
         <label className="field"><span>Order</span>
           <select value={sort} onChange={e => { const [by, dir] = e.target.value.split('-'); change({ sort_by: by, sort_order: dir }) }}>
             {Object.entries(SORTS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
