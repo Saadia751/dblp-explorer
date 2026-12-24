@@ -2,6 +2,8 @@
 
 They need no database download, model or network.
 """
+import csv
+import io
 import json
 import os
 import unittest
@@ -9,14 +11,16 @@ import urllib.error
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import duckdb
+import openpyxl
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
 from backend.app.routes.assistant import _missing_data_answer
-from backend.app.services import abstract_service, agentic_rag, assistant_tools
+from backend.app.services import abstract_service, agentic_rag, assistant_tools, paper_export
 from backend.app.services.agentic_rag import execute_safe_sql
 from backend.app.services.year_filters import parse_year_filter, strip_year_filter
 
@@ -298,6 +302,41 @@ class AnswerContext(unittest.TestCase):
                         self.assertEqual(payload['rows_shown'], shown)
                         self.assertEqual(payload.get('total_matching_rows'), total)
 
+
+
+class SharedSteps(unittest.TestCase):
+    def test_ask_and_stream_find_the_same_evidence(self):
+        paper = {'publication_id': 1, 'db_key': 'journals/x/1', 'title': 'Graphs', 'year': 2020}
+
+        def fake_llm(messages, stream=False, **kwargs):
+            part = SimpleNamespace(content='Answer.')
+            reply = SimpleNamespace(choices=[SimpleNamespace(message=part, delta=part)])
+            return [reply] if stream else reply
+
+        with patch.object(agentic_rag, 'is_agentic_rag_ready', return_value=True), \
+             patch.object(agentic_rag, 'call_rag_llm', fake_llm), \
+             patch.object(agentic_rag, 'get_cached_abstract', return_value='About graphs.'), \
+             patch.object(agentic_rag, '_title_candidates', side_effect=lambda *_: [dict(paper)]):
+            answer = agentic_rag.ask_agentic_rag('What is a graph?')
+            events = [json.loads(event[6:]) for event in agentic_rag.stream_agentic_rag('What is a graph?')]
+        self.assertEqual([event['type'] for event in events], ['status', 'init', 'token', 'done'])
+        self.assertEqual(events[1]['status'], answer.status)
+        self.assertEqual(events[1]['sources'], [source.model_dump() for source in answer.sources])
+        self.assertEqual(events[1]['calculations'], [item.model_dump() for item in answer.calculations])
+        self.assertEqual(events[2]['token'], answer.answer)
+
+    def test_excel_and_csv_exports_have_the_same_rows(self):
+        papers = [{'publication_id': 1, 'db_key': 'journals/x/1', 'title': 'Größe, "quoted"', 'authors': 'A, B',
+                   'year': 2020, 'type': 'article', 'venue_name': 'X', 'abstract': 'Text'},
+                  {'publication_id': 2, 'title': 'No key', 'year': None}]
+        rows = list(csv.reader(io.StringIO(paper_export._csv_file(papers).getvalue().decode('utf-8-sig'))))
+        sheet = openpyxl.load_workbook(paper_export._excel_file(papers, 'Test')).active
+        self.assertEqual(rows[0], paper_export.HEADERS)
+        self.assertEqual(rows[1][-1], 'https://dblp.org/rec/journals/x/1')
+        self.assertEqual(rows[2][-1], '')
+        cells = [['' if value is None else str(value) for value in row]
+                 for row in sheet.iter_rows(min_row=3, values_only=True)]
+        self.assertEqual(cells, rows)
 
 if __name__ == '__main__':
     unittest.main()
