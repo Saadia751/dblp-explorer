@@ -465,6 +465,7 @@ export const api = {
       for (const line of lines) {
         const trimmed = line.trim()
         if (trimmed.startsWith('data: ')) {
+          let failure = ''
           try {
             const data = JSON.parse(trimmed.slice(6))
             if (data.type === 'status' && onStatus) {
@@ -473,10 +474,13 @@ export const api = {
               onInit(data)
             } else if (data.type === 'token') {
               onToken(data.token)
+            } else if (data.type === 'error') {
+              failure = data.message
             }
           } catch {
             // ignore partial chunk json errors
           }
+          if (failure) throw new Error(failure)
         }
       }
     }
