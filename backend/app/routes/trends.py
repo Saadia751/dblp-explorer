@@ -52,9 +52,9 @@ def types():
 def types_timeline():
     return query('''SELECT year, type, COUNT(*) as count
         FROM publications
-        WHERE year IS NOT NULL AND year BETWEEN 1970 AND 2025
+        WHERE year BETWEEN 1970 AND ?
         GROUP BY year, type
-        ORDER BY year, type''')
+        ORDER BY year, type''', (completed_year(),))
 
 
 @router.get('/trends/decades', response_model=list[Decade])
@@ -82,7 +82,7 @@ def collaboration_evolution():
                COUNT(DISTINCT pa.author_id) as unique_authors
         FROM publications p
         JOIN publication_authors pa USING (publication_id)
-        WHERE p.year BETWEEN 1970 AND 2025
+        WHERE p.year BETWEEN 1970 AND ?
         GROUP BY p.year
     )
     SELECT a.year,
@@ -92,7 +92,7 @@ def collaboration_evolution():
            ROUND(a.total_authorships::DOUBLE / NULLIF(y.publication_count, 0), 2) as average_authors_per_paper
     FROM authorships a
     LEFT JOIN publication_year_stats y USING (year)
-    ORDER BY a.year''')
+    ORDER BY a.year''', (completed_year(),))
 
 
 @router.get('/trends/team-distribution', response_model=list[TeamDistribution])
