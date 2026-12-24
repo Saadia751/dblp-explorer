@@ -1,7 +1,7 @@
 """Agentic / Hybrid RAG service for DBLP using local Ollama (Qwen2.5-Coder-7b).
 
 Translates natural language questions in any phrasing into:
-1. Safe read-only DuckDB SQL queries (aggregates, rankings, trends, affiliations, citations).
+1. Safe read-only DuckDB SQL queries (aggregates, rankings, trends).
 2. Hybrid semantic + lexical paper title search (Faiss + SQLite FTS5) with exact title boosting.
 3. On-demand scientific abstract retrieval (SQLite sidecar cache + OpenAlex / Semantic Scholar).
 4. Top-3-CD grounded natural-language markdown answers with interactive source links and provenance.
@@ -24,6 +24,7 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[3]
 load_dotenv(ROOT / ".env")
 
+import duckdb
 import httpx
 from openai import OpenAI
 
@@ -430,23 +431,21 @@ You have direct read-only access to a DuckDB database containing the canonical D
 2. `authors` (author_id BIGINT, name VARCHAR)
 3. `publication_authors` (publication_id BIGINT, author_id BIGINT)
 4. `venues` (venue_id BIGINT, name VARCHAR)
-5. `institutions` (institution_id BIGINT, name VARCHAR, short_name VARCHAR, country VARCHAR, publication_count BIGINT)
-6. `author_institutions` (author_id BIGINT, institution_id BIGINT)
-7. `publication_citations` (publication_id BIGINT, citations INT, influential_citations INT, citation_velocity DOUBLE)
-8. `topics` (topic_id BIGINT, topic_name VARCHAR, category VARCHAR)
-9. `publication_topics` (publication_id BIGINT, topic_id BIGINT)
+5. `topics` (topic_id BIGINT, topic_name VARCHAR, category VARCHAR), assigned from keywords in titles
+6. `publication_topics` (publication_id BIGINT, topic_id BIGINT)
+
+These are the only tables you may query. The database has no citation counts, impact scores, h-index, institutions or affiliations. Never estimate them.
 
 ### Relationships:
 - authors.author_id <-> publication_authors.author_id
 - publications.publication_id <-> publication_authors.publication_id
 - publications.venue_id <-> venues.venue_id
-- authors.author_id <-> author_institutions.author_id <-> institutions.institution_id
-- publications.publication_id <-> publication_citations.publication_id
 - publications.publication_id <-> publication_topics.publication_id <-> topics.topic_id
 
 ### Query Guidelines:
 - Only generate standard DuckDB SELECT queries (never DROP, UPDATE, INSERT, ALTER).
-- For matching author or venue names, prefer flexible matching like `a.name ILIKE '%First%Last%'` (or exact name with disambiguation suffixes like `0002`: `a1.name ILIKE '%Hussein Hazimeh 0002%'`).
+- Never match a person's name with `=`. DBLP often stores a middle initial or a number suffix, so for "First Last" use `a.name ILIKE 'First%Last%'`. For venues use `v.name ILIKE '%name%'`.
+- That pattern can match several people. For questions about one author, return one row per person: `SELECT a.author_id, a.name, COUNT(DISTINCT pa.publication_id) AS papers ... GROUP BY a.author_id, a.name ORDER BY papers DESC LIMIT 10`. Never add their counts together.
 - When counting publications across author or venue joins, ALWAYS use `COUNT(DISTINCT p.publication_id)` to avoid inflated duplicate counts.
 - For coauthors or collaborators of author X, ALWAYS use this exact fast query template:
   SELECT a2.author_id, a2.name, COUNT(DISTINCT pa1.publication_id) AS shared_publications
@@ -454,7 +453,7 @@ You have direct read-only access to a DuckDB database containing the canonical D
   JOIN publication_authors pa1 ON a1.author_id = pa1.author_id
   JOIN publication_authors pa2 ON pa1.publication_id = pa2.publication_id
   JOIN authors a2 ON pa2.author_id = a2.author_id
-  WHERE a1.name ILIKE '%X%' AND a2.author_id != a1.author_id
+  WHERE a1.author_id = (SELECT a.author_id FROM authors a JOIN publication_authors pa ON a.author_id = pa.author_id WHERE a.name ILIKE 'First%Last%' GROUP BY a.author_id ORDER BY COUNT(*) DESC LIMIT 1) AND a2.author_id != a1.author_id
   GROUP BY a2.author_id, a2.name
   ORDER BY shared_publications DESC LIMIT 10;
 - For rankings and top lists, always include `ORDER BY ... DESC LIMIT 10` (or requested limit, max 30).
@@ -475,7 +474,7 @@ You must respond in ONLY valid JSON with this exact format:
 }}
 
 Rules:
-- Choose "sql" for questions about publication counts, author/venue rankings, collaborations, co-authorship, years, trends, institutions, affiliations, citations, or looking up a specific author/venue.
+- Choose "sql" for questions about publication counts, author/venue rankings, collaborations, co-authorship, years, trends, or looking up a specific author/venue.
 - Choose "title_search" for questions asking about methods, concepts, algorithms, definitions (e.g. "What is CtRL-Sim?", "How does TRaX work?"), or broad paper discovery (e.g., "Find papers about graph neural networks"). For concept/definition queries, extract the concise subject/method name into "search_query".
 - Preserve explicit publication-year constraints. For a title search, keep date phrases out of "search_query"; the application applies those bounds against each publication's stored year. Interpret "before YYYY" as less than YYYY, "after YYYY" as greater than YYYY, and "between YYYY and YYYY" as inclusive.
 - Choose "direct" only for simple greetings or general capabilities questions that require no database lookup.
@@ -490,6 +489,9 @@ Guidelines:
 - When paper abstracts are provided, explain the requested concepts, methods, or definitions concisely.
 - For lists or comparisons, present at most the top 5 key highlights in bullet points.
 - Do not invent facts, methods, or findings not present in the evidence.
+- When "executed_sql" is supplied, "retrieved_evidence" is exactly what that query returned. Its WHERE conditions were applied, so state the result with those conditions (for example, the year).
+- When several author records match a name, lead with the largest record by its exact stored name and mention the others. They may be different people, so never add their counts together.
+- The data has no citation counts, impact scores, or affiliations. If asked for them, say they are not available. Never state them from memory.
 - Respect any supplied publication-year filter. Use only matching records; if the filtered evidence is empty, say no matching records were found.
 - Avoid repetitive filler, preamble, or boilerplate.
 """
@@ -579,15 +581,35 @@ def call_rag_llm(
     )
 
 
-def execute_safe_sql(sql: str) -> tuple[list[dict[str, Any]], str | None]:
-    """Execute a read-only DuckDB SQL query safely with timeouts and limits."""
-    cleaned = sql.strip().strip(";").strip()
-    if (not re.match(r"^(SELECT|WITH)\b", cleaned, re.IGNORECASE)
-            or ";" in cleaned
-            or re.search(r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|COPY|ATTACH|DETACH|CALL|EXPORT|IMPORT|INSTALL|LOAD|PRAGMA|SET|RESET|READ_CSV|READ_CSV_AUTO|READ_JSON|READ_PARQUET|PARQUET_SCAN|GLOB|READ_BLOB|SQLITE_SCAN|POSTGRES_SCAN|HTTPFS)\b", cleaned, re.IGNORECASE)):
-        return [], "Only read-only SELECT and WITH statements are permitted."
+ASSISTANT_TABLES = frozenset({
+    "publications", "authors", "publication_authors", "venues", "topics", "publication_topics",
+})
+_SYSTEM_CATALOG = re.compile(
+    r"\b(?:duckdb_\w+|pragma_\w+|sqlite_\w+|information_schema|pg_catalog|current_setting|sniff_csv|getenv)\b",
+    re.IGNORECASE)
 
-    cleaned = f"SELECT * FROM ({cleaned}) AS agentic_result LIMIT {MAX_SQL_ROWS}"
+
+def _sql_violation(db: duckdb.DuckDBPyConnection, sql: str) -> str | None:
+    """Return why this model-written SQL may not run, or None when it is allowed.
+
+    DuckDB's own parser decides what the statement is and which tables it reaches,
+    including through CTEs, subqueries and views.
+    """
+    statements = db.extract_statements(sql)
+    if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+        return "Only a single read-only SELECT statement is permitted."
+    without_strings = re.sub(r"'(?:[^']|'')*'", "''", sql)
+    if _SYSTEM_CATALOG.search(without_strings):
+        return "System tables and settings are not available."
+    extra = {name.lower() for name in db.get_table_names(sql)} - ASSISTANT_TABLES
+    if extra:
+        return "Only these tables are available: " + ", ".join(sorted(ASSISTANT_TABLES)) + "."
+    return None
+
+
+def execute_safe_sql(sql: str) -> tuple[list[dict[str, Any]], str | None]:
+    """Run one model-written SELECT against the allowed tables, with a time and row limit."""
+    cleaned = sql.strip().rstrip(";").strip()
 
     try:
         conn = get_connection()
@@ -605,7 +627,10 @@ def execute_safe_sql(sql: str) -> tuple[list[dict[str, Any]], str | None]:
         timer.daemon = True
         timer.start()
         try:
-            cur = db.execute(cleaned)
+            violation = _sql_violation(db, cleaned)
+            if violation:
+                return [], violation
+            cur = db.execute(f"SELECT * FROM (\n{cleaned}\n) AS agentic_result LIMIT {MAX_SQL_ROWS}")
             cols = [desc[0] for desc in cur.description]
             raw_rows = cur.fetchall()
             rows = [dict(zip(cols, row)) for row in raw_rows[:MAX_SQL_ROWS]]
@@ -697,6 +722,16 @@ def _extract_sources(rows: list[dict[str, Any]]) -> list[AssistantSource]:
     return sources
 
 
+def _evidence_payload(query: str, rows: list[dict[str, Any]],
+                      calculations: list[AssistantCalculation]) -> dict[str, Any]:
+    """Give the answer step the rows and the query behind them, so a bare count keeps its meaning."""
+    payload: dict[str, Any] = {"user_question": query, "retrieved_evidence": rows[:8]}
+    sql = calculations[0].filters.get("sql") if calculations else None
+    if sql:
+        payload["executed_sql"] = sql
+    return payload
+
+
 def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQueryResponse:
     """Main Agentic RAG workflow: Plan -> Execute (SQL/Vector + Exact Booster) -> Synthesize Answer."""
     req_id = request_id or str(uuid4())
@@ -761,7 +796,7 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
                         {"role": "user", "content": query},
                     ],
                     temperature=0.0,
-                    max_tokens=160,
+                    max_tokens=320,
                 )
                 plan_text = plan_resp.choices[0].message.content or ""
                 plan = _extract_json(plan_text)
@@ -902,10 +937,7 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
                 "bibliographic_metadata": evidence_rows[:6],
             }
         else:
-            synthesis_payload = {
-                "user_question": query,
-                "retrieved_evidence": evidence_rows[:8],
-            }
+            synthesis_payload = _evidence_payload(query, evidence_rows, calculations)
         ask_tokens = 250 if GROQ_API_KEY else 110
 
     try:
@@ -920,7 +952,7 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
         answer_text = intro_text + (synth_resp.choices[0].message.content or "No response could be generated.")
     except Exception as exc:
         logger.error("Synthesis failed: %s", exc)
-        answer_text = f"Retrieved {len(evidence_rows)} records from DBLP database, but answer synthesis encountered an error: {exc}"
+        answer_text = f"Retrieved {len(evidence_rows)} records from DBLP database, but the answer could not be written. Please try again."
 
     status: Literal["answered", "not_found", "insufficient_evidence"] = (
         "answered" if action == "direct" or (evidence_rows and not ("error" in evidence_rows[0])) else "not_found"
@@ -995,7 +1027,7 @@ def stream_agentic_rag(query: str, request_id: str | None = None):
                         {"role": "user", "content": query},
                     ],
                     temperature=0.0,
-                    max_tokens=160,
+                    max_tokens=320,
                 )
                 plan_text = plan_resp.choices[0].message.content or ""
                 plan = _extract_json(plan_text)
@@ -1150,10 +1182,7 @@ def stream_agentic_rag(query: str, request_id: str | None = None):
                 "bibliographic_metadata": evidence_rows[:6],
             }
         else:
-            synthesis_payload = {
-                "user_question": query,
-                "retrieved_evidence": evidence_rows[:8],
-            }
+            synthesis_payload = _evidence_payload(query, evidence_rows, calculations)
         stream_tokens = 300 if GROQ_API_KEY else 110
 
     try:
@@ -1172,6 +1201,6 @@ def stream_agentic_rag(query: str, request_id: str | None = None):
                 yield f"data: {json.dumps({'type': 'token', 'token': content})}\n\n"
     except Exception as exc:
         logger.error("Streaming synthesis error: %s", exc)
-        yield f"data: {json.dumps({'type': 'token', 'token': f' [Error generating complete answer: {exc}]'})}\n\n"
+        yield f"data: {json.dumps({'type': 'token', 'token': ' The answer stopped early. Please try again.'})}\n\n"
 
     yield f"data: {json.dumps({'type': 'done'})}\n\n"

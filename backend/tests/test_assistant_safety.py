@@ -1,0 +1,163 @@
+"""The assistant runs model-written SQL, so these tests treat that SQL as hostile.
+
+They need no database download, model or network.
+"""
+import json
+import os
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import duckdb
+from fastapi.testclient import TestClient
+
+from backend.app.main import app
+from backend.app.routes.assistant import _missing_data_answer
+from backend.app.services import agentic_rag
+from backend.app.services.agentic_rag import execute_safe_sql
+
+SECRET = 'dummy-file-content'
+
+
+class AssistantSql(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = TemporaryDirectory()
+        root = Path(cls.temp.name)
+        cls.file = (root / 'private.csv').as_posix()
+        Path(cls.file).write_text(f'content\n{SECRET}\n', encoding='utf-8')
+        database = root / 'fixture.duckdb'
+        with duckdb.connect(str(database)) as db:
+            db.execute('CREATE TABLE publications(publication_id BIGINT, title VARCHAR, year INT)')
+            db.execute("INSERT INTO publications VALUES (1, 'Load Balancing; a Call to Update', 2020), (2, 'Other', 2021)")
+            db.execute('CREATE TABLE publication_citations(publication_id BIGINT, citations INT)')
+            db.execute('INSERT INTO publication_citations VALUES (1, 999)')
+            db.execute('CREATE VIEW cited AS SELECT * FROM publication_citations')
+        cls.env = patch.dict(os.environ, {'DBLP_DB_PATH': str(database)})
+        cls.env.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.env.stop()
+        cls.temp.cleanup()
+
+    def assert_blocked(self, sql):
+        with self.subTest(sql=sql):
+            rows, error = execute_safe_sql(sql)
+            self.assertEqual(rows, [])
+            self.assertTrue(error)
+            self.assertNotIn(SECRET, error)
+
+    def test_files_cannot_be_read(self):
+        for sql in (
+            f"SELECT content FROM read_text('{self.file}')",
+            f"SELECT * FROM read_blob('{self.file}')",
+            f"SELECT * FROM read_csv('{self.file}')",
+            f"SELECT * FROM read_ndjson('{self.file}')",
+            f"SELECT * FROM sniff_csv('{self.file}')",
+            f"SELECT * FROM '{self.file}'",
+            f"SELECT (SELECT max(content) FROM read_text('{self.file}')) FROM publications",
+            "SELECT * FROM glob('*')",
+        ):
+            self.assert_blocked(sql)
+
+    def test_only_dblp_tables_can_be_read(self):
+        for sql in (
+            'SELECT * FROM publication_citations',
+            'SELECT * FROM main.publication_citations',
+            'SELECT * FROM cited',
+            'SELECT (SELECT max(citations) FROM publication_citations) FROM publications',
+            'WITH x AS (SELECT * FROM publication_citations) SELECT * FROM x',
+            "SELECT * FROM query('SELECT * FROM publication_citations')",
+            'SELECT * FROM duckdb_settings()',
+            'SELECT * FROM information_schema.tables',
+            'SELECT * FROM "sqlite_master"',
+        ):
+            self.assert_blocked(sql)
+
+    def test_only_one_select_can_run(self):
+        for sql in (
+            'DROP TABLE publications',
+            'SELECT 1; SELECT 2',
+            "COPY publications TO 'out.csv'",
+            'SET enable_external_access=true',
+            "ATTACH 'other.duckdb'",
+            '',
+        ):
+            self.assert_blocked(sql)
+
+    def test_normal_questions_still_work(self):
+        for sql, expected in (
+            ('SELECT COUNT(*) AS n FROM publications WHERE year = 2020;', [{'n': 1}]),
+            ('WITH p AS (SELECT * FROM publications) SELECT title FROM p WHERE year = 2021', [{'title': 'Other'}]),
+            ('SELECT year FROM publications ORDER BY year DESC LIMIT 1 -- newest', [{'year': 2021}]),
+            # SQL keywords and semicolons inside a title are data, not commands.
+            ("SELECT year FROM publications WHERE title ILIKE '%load balancing; a call%'", [{'year': 2020}]),
+        ):
+            with self.subTest(sql=sql):
+                rows, error = execute_safe_sql(sql)
+                self.assertIsNone(error)
+                self.assertEqual(rows, expected)
+
+
+class MissingData(unittest.TestCase):
+    def test_questions_dblp_cannot_answer_are_refused(self):
+        for question, status in {
+            "What is Kassem Danach's most cited publication?": 'unavailable',
+            'Which author has the highest h-index?': 'unavailable',
+            'most cited papers about graphs': 'unavailable',
+            'Where does Geoffrey Hinton work?': 'unavailable',
+            'What is the affiliation of Geoffrey Hinton?': 'unavailable',
+            'Which institutions dominate quantum computing?': 'unavailable',
+            'Who are the most influential researchers?': 'ambiguous',
+        }.items():
+            with self.subTest(question=question):
+                self.assertEqual(_missing_data_answer(question).status, status)
+
+    def test_similar_words_in_a_topic_or_title_are_not_refused(self):
+        for question in (
+            'Find papers about citation recommendation',
+            'papers about universities and citations',
+            'Who wrote "Most Cited Institutions in Computing"?',
+            'How does dropout work?',
+            'How many papers were published in 2020?',
+            'Who are the top authors by publication count?',
+        ):
+            with self.subTest(question=question):
+                self.assertIsNone(_missing_data_answer(question))
+
+    def test_refusal_happens_before_any_model_call(self):
+        question = {'query': 'Who is the most cited author?'}
+        with patch('backend.app.routes.assistant.is_ollama_ready', return_value=True), \
+             patch('backend.app.routes.assistant.ask_agentic_rag', side_effect=AssertionError), \
+             patch('backend.app.routes.assistant.stream_agentic_rag', side_effect=AssertionError), \
+             TestClient(app) as client:
+            self.assertEqual(client.post('/api/assistant/query', json=question).json()['status'], 'unavailable')
+            body = client.post('/api/assistant/query/stream', json=question).text
+        events = [json.loads(line[6:]) for line in body.splitlines() if line.startswith('data: ')]
+        self.assertEqual([event['type'] for event in events], ['init', 'token', 'done'])
+        self.assertEqual(events[0]['status'], 'unavailable')
+        self.assertIn('Citation data is not part', events[1]['token'])
+
+
+class AnswerContext(unittest.TestCase):
+    def test_answer_step_sees_the_query_behind_a_bare_count(self):
+        sql = 'SELECT COUNT(*) FROM publications WHERE year = 2020'
+        sent = []
+
+        def fake_llm(messages, **kwargs):
+            sent.append(messages[-1]['content'])
+            text = json.dumps({'action': 'sql', 'sql': sql}) if len(sent) == 1 else 'ok'
+            message = type('Message', (), {'content': text})
+            return type('Reply', (), {'choices': [type('Choice', (), {'message': message})]})
+
+        with patch.object(agentic_rag, 'is_agentic_rag_ready', return_value=True), \
+             patch.object(agentic_rag, 'call_rag_llm', fake_llm), \
+             patch.object(agentic_rag, 'execute_safe_sql', return_value=([{'count_star()': 7}], None)):
+            agentic_rag.ask_agentic_rag('How many papers in 2020?')
+        self.assertEqual(json.loads(sent[1])['executed_sql'], sql)
+
+
+if __name__ == '__main__':
+    unittest.main()

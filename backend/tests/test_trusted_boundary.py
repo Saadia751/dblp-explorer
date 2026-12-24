@@ -342,7 +342,7 @@ class TrustedBoundary(unittest.TestCase):
         self.assertEqual(data['sources'][0]['href'], '/papers/42')
         self.assertIn('conf/example/p42', data['sources'][0]['detail'])
         self.assertEqual(data['calculations'][0]['filters']['title_only'], True)
-        search.assert_called_once_with('efficient graph retrieval', 8)
+        search.assert_called_once_with('efficient graph retrieval', 8, None)
 
     def test_title_search_no_match_is_qualified_as_insufficient_evidence(self):
         from backend.app.services.assistant_tools import Evidence

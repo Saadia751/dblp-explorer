@@ -1,4 +1,5 @@
 """DBLP assistant API with local Agentic RAG and deterministic offline fallback."""
+import json
 import re
 import logging
 import hashlib
@@ -41,7 +42,7 @@ _answer_cache_lock = RLock()
 
 def _cache_key(query: str) -> str:
     normalized = ' '.join(query.casefold().split())
-    material = f"{tools.database_version()}\0{tools.retrieval_version()}\0{INTERPRETER_VERSION}\0{PLANNER_VERSION}\0year-filter-v1\0{normalized}".encode('utf-8')
+    material = f"{tools.database_version()}\0{tools.retrieval_version()}\0{INTERPRETER_VERSION}\0{PLANNER_VERSION}\0year-filter-v2\0{normalized}".encode('utf-8')
     return hashlib.sha256(material).hexdigest()
 
 
@@ -133,12 +134,39 @@ def _year_bounds(question: str) -> tuple[int | None, int | None]:
     return year_filter.get('year_from'), year_filter.get('year_to')
 
 
+_CITATION_QUESTION = re.compile(
+    r"\b(?:cited|cites|citing|citations|h-?index|hirsch|impact factor|citation (?:counts?|numbers?|totals?|rates?|rank\w*))\b")
+_AFFILIATION_QUESTION = re.compile(
+    r"\b(?:institutions?|affiliat\w+|universit(?:y|ies)|employers?|works at|worked at)\b"
+    r"|\b(?:where|who|which|what)\b.*\bworks? at\b|\bwhere do(?:es)?\b.*\bwork\b")
+_INFLUENCE_QUESTION = re.compile(r"\b(?:influential|most impactful|highest[- ]impact)\b")
+
+
+def _missing_data_answer(q: str) -> AssistantQueryResponse | None:
+    """Refuse questions about data DBLP does not have, before any model sees them."""
+    # A topic or title may mention these words ("papers about citation networks").
+    asked = re.sub(r"[\"“][^\"”]*[\"”]", " ", q.lower())
+    asked = re.split(r"\b(?:about|related to|regarding|titled|on the topic of)\b", asked, maxsplit=1)[0]
+    if _CITATION_QUESTION.search(asked):
+        return _answer('unavailable',
+                       'Citation data is not part of this DBLP dataset, so citation counts, h-index and most-cited lists are not available. Publication counts, venues, years and coauthors are.',
+                       code='citation_data_unavailable')
+    if _AFFILIATION_QUESTION.search(asked):
+        return _answer('unavailable',
+                       'Affiliations are not part of this DBLP dataset, so questions about universities, institutions or employers cannot be answered. Publication counts, venues, years and coauthors are available.',
+                       code='affiliation_data_unavailable')
+    if _INFLUENCE_QUESTION.search(asked):
+        return _answer('ambiguous',
+                       'DBLP has no measure of influence. Ask for a ranking by something it records, such as publication counts or number of coauthors.',
+                       code='influence_metric_required')
+    return None
+
+
 def _scope_answer(q: str) -> AssistantQueryResponse | None:
     lower = q.lower()
-    # Institution and citation tables are queried by the primary schema-aware
-    # Agentic RAG path. The narrow offline fallback must not preemptively claim
-    # that those tables are unavailable; unsupported fallback phrasings continue
-    # through its ordinary planner/interpreter and limitation handling.
+    limited = _missing_data_answer(q)
+    if limited:
+        return limited
     if any(term in lower for term in ('abstract', 'what method', 'which method', 'findings of', 'what did the paper', 'paper conclude', 'what is this paper about', 'what is the paper about', 'summarize this paper', 'summarize the paper')):
         return _answer('insufficient_evidence',
                        'Only title and bibliographic metadata are available here; a title does not establish a paper’s methods or findings.',
@@ -702,6 +730,12 @@ def _execute_query_uncached(req: AssistantQueryRequest):
 def execute_query(req: AssistantQueryRequest):
     request_id = str(uuid4())
     started = time.perf_counter()
+    limited = _missing_data_answer(req.query.strip())
+    if limited:
+        response = limited.model_copy(update={'request_id': request_id})
+        logger.info('Assistant request complete request_id=%s elapsed_ms=%.1f status=%s category=%s',
+                    request_id, (time.perf_counter() - started) * 1000, response.status, response.limitation_code)
+        return response
     # The local agentic RAG is the primary assistant. Keep the bounded legacy
     # interpreter as an offline fallback for machines without the configured model.
     if is_ollama_ready(DEFAULT_MODEL):
@@ -739,11 +773,25 @@ def execute_query(req: AssistantQueryRequest):
         raise
 
 
+def _stream_fixed_answer(response: AssistantQueryResponse, request_id: str):
+    """Send an answer that needs no model through the same events as a streamed one."""
+    for event in (
+        {'type': 'init', 'request_id': request_id, 'status': response.status, 'sources': [],
+         'calculations': [], 'is_all_papers': False, 'export_query': None},
+        {'type': 'token', 'token': response.answer},
+        {'type': 'done'},
+    ):
+        yield f"data: {json.dumps(event)}\n\n"
+
+
 @router.post("/query/stream")
 def execute_query_stream(req: AssistantQueryRequest):
     request_id = str(uuid4())
+    limited = _missing_data_answer(req.query.strip())
+    events = (_stream_fixed_answer(limited, request_id) if limited
+              else stream_agentic_rag(req.query.strip(), request_id=request_id))
     return StreamingResponse(
-        stream_agentic_rag(req.query.strip(), request_id=request_id),
+        events,
         media_type="text/event-stream"
     )
 
