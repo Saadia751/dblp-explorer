@@ -12,6 +12,8 @@ import json
 import logging
 import re
 import time
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from typing import Any, Literal
 from uuid import uuid4
 from contextlib import closing
@@ -806,8 +808,232 @@ def _evidence_payload(query: str, rows: list[dict[str, Any]],
     return payload
 
 
+@dataclass
+class _Evidence:
+    """What was found for one question, before the answer is written."""
+    query: str
+    year_filter: dict[str, int | str] | None = None
+    is_all: bool = False
+    topic: str | None = None
+    export_query: str | None = None
+    action: str = "title_search"
+    rows: list[dict[str, Any]] = field(default_factory=list)
+    calculations: list[AssistantCalculation] = field(default_factory=list)
+    sources: list[AssistantSource] = field(default_factory=list)
+
+    @property
+    def status(self) -> Literal["answered", "not_found"]:
+        found = self.rows and "error" not in self.rows[0]
+        return "answered" if self.action == "direct" or found else "not_found"
+
+    @property
+    def empty_year_message(self) -> str | None:
+        """The fixed answer for a year range without records, which needs no model."""
+        if not self.year_filter or self.rows:
+            return None
+        description = self.year_filter.get("description", "the requested year range")
+        return f"No matching DBLP records were found for {self.topic or self.query} {description}."
+
+
+def _attach_cached_abstracts(rows: list[dict[str, Any]]) -> int:
+    """Add saved abstracts to rows and return how many were found. Never calls the network."""
+    found = 0
+    for item in rows:
+        abstract = get_cached_abstract(db_key=item.get("db_key"), publication_id=item.get("publication_id"))
+        if abstract:
+            item["abstract"] = abstract[:900] + "..." if len(abstract) > 900 else abstract
+            found += 1
+    return found
+
+
+def _paper_sources(rows: list[dict[str, Any]], show_venue: bool = False) -> list[AssistantSource]:
+    return [
+        AssistantSource(
+            kind="paper",
+            id=item["publication_id"],
+            title=item["title"],
+            href=f"/papers/{item['publication_id']}",
+            detail=(
+                f"Year: {item.get('year') or 'N/A'}"
+                + (f"; Venue: {item.get('venue_name') or 'N/A'}" if show_venue else "")
+                + ("; Abstract grounded" if "abstract" in item else "")
+            ),
+            abstract=item.get("abstract"),
+        )
+        for item in rows
+    ]
+
+
+def _concept_plan(query: str) -> dict[str, Any] | None:
+    """Plan questions such as "What is X?" as a title search, without a model call."""
+    match = re.match(r"^(?:what is|what are|explain|describe|how does)\s+(.+?)(?:\s+work|\s+function|\?)?$", query.strip(), re.I)
+    return {"action": "title_search", "search_query": match.group(1).strip("?\"' .")} if match else None
+
+
+def _model_plan(query: str) -> dict[str, Any]:
+    """Ask the model for a plan, falling back to a title search."""
+    try:
+        plan_resp = call_rag_llm(
+            messages=[
+                {"role": "system", "content": ROUTER_SYSTEM_PROMPT},
+                {"role": "user", "content": query},
+            ],
+            temperature=0.0,
+            max_tokens=320,
+        )
+        plan_text = plan_resp.choices[0].message.content or ""
+        plan = _extract_json(plan_text)
+        if plan:
+            return plan
+        sql_match = re.search(r"(?:SELECT|WITH)\s+.+?;?", plan_text, re.IGNORECASE | re.DOTALL)
+        if sql_match:
+            return {"action": "sql", "sql": sql_match.group(0).strip()}
+    except Exception as exc:
+        logger.error("Planning failed: %s", exc)
+    return {"action": "title_search", "search_query": query}
+
+
+def _run_sql_plan(evidence: _Evidence, sql: str) -> None:
+    """Run the planned SQL, giving the model one chance to correct it."""
+    rows, err = execute_safe_sql(sql)
+    if err:
+        logger.warning("Initial SQL failed (%s), attempting self-correction...", err)
+        try:
+            fix_resp = call_rag_llm(
+                messages=[
+                    {"role": "system", "content": f"{DB_SCHEMA_PROMPT}\nYou fix failed DuckDB SQL. Return pure SQL only."},
+                    {"role": "user", "content": f"The query '{sql}' produced error: {err}. Please fix it for question: '{evidence.query}'."},
+                ],
+                temperature=0.0,
+                max_tokens=260,
+            )
+            fixed_sql = re.sub(r"```(?:sql)?|```", "", fix_resp.choices[0].message.content or "").strip()
+            rows, err = execute_safe_sql(fixed_sql)
+            if not err:
+                sql = fixed_sql
+        except Exception:
+            pass
+
+    evidence.calculations.append(
+        AssistantCalculation(
+            description="DuckDB SQL Execution",
+            filters={"sql": sql},
+            database_version="dblp.duckdb:v2",
+            result={"row_count": len(rows), "error": err, "sample": rows[:5] if rows else []},
+        )
+    )
+    if err:
+        evidence.rows = [{"error": err}]
+    elif rows:
+        evidence.rows = rows
+        evidence.sources = _extract_sources(rows)
+
+
+def _run_title_search(evidence: _Evidence, search_query: str) -> None:
+    try:
+        evidence.rows = _title_candidates(search_query, evidence.year_filter)
+        abstracts_grounded = _attach_cached_abstracts(evidence.rows[:3])
+        evidence.calculations.append(
+            AssistantCalculation(
+                description="Hybrid semantic and keyword title search with DuckDB publication-year filtering",
+                filters={"search_query": search_query, "year_filter": evidence.year_filter},
+                database_version="dblp-title-v2",
+                result={"candidates_matched": len(evidence.rows), "abstracts_grounded": abstracts_grounded},
+            )
+        )
+        evidence.sources = _paper_sources(evidence.rows)
+    except TitleIndexUnavailable as exc:
+        evidence.rows = [{"error": f"Title search index temporarily unavailable: {exc}"}]
+
+
+def _collect_all_papers(evidence: _Evidence) -> None:
+    evidence.action = "all_papers"
+    evidence.rows = _fetch_all_topic_papers(evidence.topic, limit=150, year_filter=evidence.year_filter)
+    _attach_cached_abstracts(evidence.rows)
+    evidence.sources = _paper_sources(evidence.rows, show_venue=True)
+    evidence.calculations = [
+        AssistantCalculation(
+            description=f"All Papers Search for '{evidence.topic}'",
+            filters={"topic_or_term": evidence.topic, "mode": "all_papers", "year_filter": evidence.year_filter},
+            database_version="dblp.duckdb:v2",
+            result={"total_matched": len(evidence.rows), "display_limit": 150},
+        )
+    ]
+
+
+def _gather_evidence(evidence: _Evidence) -> Iterator[str]:
+    """Plan the question and fill in the evidence, yielding a progress message before each slow step."""
+    evidence.year_filter, _ = parse_year_filter(evidence.query)
+    evidence.is_all, evidence.topic, evidence.export_query = _all_papers_plan(evidence.query, evidence.year_filter)
+    if evidence.is_all:
+        yield f'Retrieving all matching papers for "{evidence.topic}" from DBLP database...'
+        _collect_all_papers(evidence)
+        return
+
+    plan = _concept_plan(evidence.query)
+    if plan is None:
+        yield "Analyzing question..."
+        plan = _model_plan(evidence.query)
+    evidence.action = plan.get("action", "title_search")
+
+    yield "Running database search..."
+    if evidence.action == "sql" and plan.get("sql"):
+        _run_sql_plan(evidence, plan["sql"].strip())
+    elif evidence.action == "title_search":
+        _run_title_search(evidence, strip_year_filter(plan.get("search_query") or evidence.query))
+
+
+def _answer_intro(evidence: _Evidence) -> str:
+    """The fixed text shown above the model's summary of an all-papers list."""
+    if not evidence.is_all:
+        return ""
+    return (
+        f"Retrieved **{len(evidence.rows)}** publications matching **{evidence.topic}** from DBLP.\n\n"
+        "All matching papers are displayed below with publication years, venues, and bibliographic links. "
+        "You can also download the complete catalog with scientific abstracts as an Excel (.xlsx) file.\n\n"
+        "**Research Overview:**\n"
+    )
+
+
+def _synthesis_payload(evidence: _Evidence) -> dict[str, Any]:
+    """Choose what the answer step reads: sample titles, the top three abstracts, or the rows."""
+    rows = evidence.rows
+    if evidence.is_all:
+        return {
+            "topic": evidence.topic,
+            "sample_titles": [r.get("title") for r in rows[:5]],
+            "instruction": "Write a concise 2-sentence summary of the research focus based on these titles. Do not list papers individually."
+        }
+    if not any("abstract" in r for r in rows[:3]):
+        return _evidence_payload(evidence.query, rows, evidence.calculations)
+    return {
+        "user_question": evidence.query,
+        "retrieved_abstract_documents": [
+            f"Document {i} ({r.get('title', 'Paper')}): {r['abstract']}" if "abstract" in r
+            else f"Document {i}: {r.get('title', '')} ({r.get('year', '')})"
+            for i, r in enumerate(rows[:3], 1)
+        ],
+        "bibliographic_metadata": rows[:6],
+        "search_note": SEARCH_NOTE,
+    }
+
+
+def _write_answer(evidence: _Evidence, payload: dict[str, Any], online_tokens: int, **options: Any) -> Any:
+    """Call the model for the answer. online_tokens is the length limit when Groq is configured."""
+    max_tokens = 45 if evidence.is_all else online_tokens if GROQ_API_KEY else 110
+    return call_rag_llm(
+        messages=[
+            {"role": "system", "content": SYNTHESIS_SYSTEM_PROMPT},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+        ],
+        temperature=0.2,
+        max_tokens=max_tokens,
+        **options,
+    )
+
+
 def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQueryResponse:
-    """Main Agentic RAG workflow: Plan -> Execute (SQL/Vector + Exact Booster) -> Synthesize Answer."""
+    """Answer a question in one response. stream_agentic_rag sends the same steps as events."""
     req_id = request_id or str(uuid4())
 
     if not is_agentic_rag_ready():
@@ -821,460 +1047,74 @@ def ask_agentic_rag(query: str, request_id: str | None = None) -> AssistantQuery
             limitation_code="model_unavailable",
         )
 
-    year_filter, _ = parse_year_filter(query)
-    is_all, clean_topic, export_query = _all_papers_plan(query, year_filter)
+    evidence = _Evidence(query)
+    for _ in _gather_evidence(evidence):
+        pass  # Progress messages are only shown when streaming.
 
-    # Step 1: Query Planning & Candidate Retrieval
-    if is_all:
-        all_papers = _fetch_all_topic_papers(clean_topic, limit=150, year_filter=year_filter)
-        # Instant cache lookup (no blocking network calls during chat)
-        for item in all_papers:
-            cached = get_cached_abstract(db_key=item.get("db_key"), publication_id=item.get("publication_id"))
-            if cached:
-                item["abstract"] = cached[:900] + "..." if len(cached) > 900 else cached
-
-        evidence_rows = all_papers
-        sources = [
-            AssistantSource(
-                kind="paper",
-                id=item["publication_id"],
-                title=item["title"],
-                href=f"/papers/{item['publication_id']}",
-                detail=(
-                    f"Year: {item.get('year') or 'N/A'}; Venue: {item.get('venue_name') or 'N/A'}"
-                    + ("; Abstract grounded" if "abstract" in item else "")
-                ),
-                abstract=item.get("abstract"),
-            )
-            for item in all_papers
-        ]
-        calculations = [
-            AssistantCalculation(
-                description=f"All Papers Search for '{clean_topic}'",
-                filters={"topic_or_term": clean_topic, "mode": "all_papers", "year_filter": year_filter},
-                database_version="dblp.duckdb:v2",
-                result={"total_matched": len(all_papers), "display_limit": 150},
-            )
-        ]
-        action = "all_papers"
+    status = evidence.status
+    answer = evidence.empty_year_message
+    if answer:
+        status = "not_found"
     else:
-        concept_match = re.match(r"^(?:what is|what are|explain|describe|how does)\s+(.+?)(?:\s+work|\s+function|\?)?$", query.strip(), re.I)
-        if concept_match:
-            plan = {"action": "title_search", "search_query": concept_match.group(1).strip("?\"' .")}
-        else:
-            try:
-                plan_resp = call_rag_llm(
-                    messages=[
-                        {"role": "system", "content": ROUTER_SYSTEM_PROMPT},
-                        {"role": "user", "content": query},
-                    ],
-                    temperature=0.0,
-                    max_tokens=320,
-                )
-                plan_text = plan_resp.choices[0].message.content or ""
-                plan = _extract_json(plan_text)
-                if not plan:
-                    sql_match = re.search(r"(?:SELECT|WITH)\s+.+?;?", plan_text, re.IGNORECASE | re.DOTALL)
-                    if sql_match:
-                        plan = {"action": "sql", "sql": sql_match.group(0).strip()}
-                    else:
-                        plan = {"action": "title_search", "search_query": query}
-            except Exception as exc:
-                logger.error("Planning failed: %s", exc)
-                plan = {"action": "title_search", "search_query": query}
-
-        action = plan.get("action", "title_search")
-        evidence_rows: list[dict[str, Any]] = []
-        calculations: list[AssistantCalculation] = []
-        sources: list[AssistantSource] = []
-
-        # Step 2: Execution
-        if action == "sql" and plan.get("sql"):
-            sql_query = plan["sql"].strip()
-            rows, err = execute_safe_sql(sql_query)
-
-            # Self-correction attempt if SQL failed
-            if err:
-                logger.warning("Initial SQL failed (%s), attempting self-correction...", err)
-                try:
-                    fix_resp = call_rag_llm(
-                        messages=[
-                            {"role": "system", "content": f"{DB_SCHEMA_PROMPT}\nYou fix failed DuckDB SQL. Return pure SQL only."},
-                            {"role": "user", "content": f"The query '{sql_query}' produced error: {err}. Please fix it for question: '{query}'."},
-                        ],
-                        temperature=0.0,
-                        max_tokens=260,
-                    )
-                    fixed_sql = re.sub(r"```(?:sql)?|```", "", fix_resp.choices[0].message.content or "").strip()
-                    rows, err = execute_safe_sql(fixed_sql)
-                    if not err:
-                        sql_query = fixed_sql
-                except Exception:
-                    pass
-
-            calculations.append(
-                AssistantCalculation(
-                    description="DuckDB SQL Execution",
-                    filters={"sql": sql_query},
-                    database_version="dblp.duckdb:v2",
-                    result={"row_count": len(rows), "error": err, "sample": rows[:5] if rows else []},
-                )
-            )
-            if not err and rows:
-                evidence_rows = rows
-                sources = _extract_sources(rows)
-            elif err:
-                evidence_rows = [{"error": err}]
-
-        elif action == "title_search":
-            search_query = strip_year_filter(plan.get("search_query") or query)
-            try:
-                evidence_rows = _title_candidates(search_query, year_filter)
-
-                # Instant cache lookup only (no blocking HTTP requests during chat)
-                abstracts_grounded = 0
-                for item in evidence_rows[:3]:
-                    abs_text = get_cached_abstract(
-                        db_key=item.get("db_key", ""),
-                        publication_id=item.get("publication_id")
-                    )
-                    if abs_text:
-                        item["abstract"] = abs_text[:900] + "..." if len(abs_text) > 900 else abs_text
-                        abstracts_grounded += 1
-
-                calculations.append(
-                    AssistantCalculation(
-                        description="Hybrid semantic and keyword title search with DuckDB publication-year filtering",
-                        filters={"search_query": search_query, "year_filter": year_filter},
-                        database_version="dblp-title-v2",
-                        result={"candidates_matched": len(evidence_rows), "abstracts_grounded": abstracts_grounded},
-                    )
-                )
-                sources = [
-                    AssistantSource(
-                        kind="paper",
-                        id=item["publication_id"],
-                        title=item["title"],
-                        href=f"/papers/{item['publication_id']}",
-                        detail=(
-                            f"Year: {item.get('year') or 'N/A'}; Abstract grounded"
-                            if "abstract" in item
-                            else f"Year: {item.get('year') or 'N/A'}"
-                        ),
-                        abstract=item.get("abstract"),
-                    )
-                    for item in evidence_rows
-                ]
-            except TitleIndexUnavailable as exc:
-                evidence_rows = [{"error": f"Title search index temporarily unavailable: {exc}"}]
-
-    if year_filter and not evidence_rows:
-        description = year_filter.get('description', 'the requested year range')
-        return AssistantQueryResponse(
-            status="not_found",
-            answer=f"No matching DBLP records were found for {clean_topic or query} {description}.",
-            request_id=req_id,
-            sources=[],
-            calculations=calculations,
-            is_all_papers=is_all,
-            export_query=export_query,
-        )
-
-    # Step 3: Synthesis (Format Top-3-CD concatenated documents if abstracts present)
-    if is_all:
-        intro_text = (
-            f"Retrieved **{len(evidence_rows)}** publications matching **{clean_topic}** from DBLP.\n\n"
-            "All matching papers are displayed below with publication years, venues, and bibliographic links. "
-            "You can also download the complete catalog with scientific abstracts as an Excel (.xlsx) file.\n\n"
-            "**Research Overview:**\n"
-        )
-        synthesis_payload = {
-            "topic": clean_topic,
-            "sample_titles": [r.get("title") for r in evidence_rows[:5]],
-            "instruction": "Write a concise 2-sentence summary of the research focus based on these titles. Do not list papers individually."
-        }
-        ask_tokens = 45
-    else:
-        intro_text = ""
-        has_abstracts = any("abstract" in r for r in evidence_rows[:3])
-        if has_abstracts:
-            context_docs = []
-            for i, r in enumerate(evidence_rows[:3], 1):
-                if "abstract" in r:
-                    context_docs.append(f"Document {i} ({r.get('title', 'Paper')}): {r['abstract']}")
-                else:
-                    context_docs.append(f"Document {i}: {r.get('title', '')} ({r.get('year', '')})")
-            synthesis_payload = {
-                "user_question": query,
-                "retrieved_abstract_documents": context_docs,
-                "bibliographic_metadata": evidence_rows[:6],
-                "search_note": SEARCH_NOTE,
-            }
-        else:
-            synthesis_payload = _evidence_payload(query, evidence_rows, calculations)
-        ask_tokens = 250 if GROQ_API_KEY else 110
-
-    try:
-        synth_resp = call_rag_llm(
-            messages=[
-                {"role": "system", "content": SYNTHESIS_SYSTEM_PROMPT},
-                {"role": "user", "content": json.dumps(synthesis_payload, ensure_ascii=False)},
-            ],
-            temperature=0.2,
-            max_tokens=ask_tokens,
-        )
-        answer_text = intro_text + (synth_resp.choices[0].message.content or "No response could be generated.")
-    except Exception as exc:
-        logger.error("Synthesis failed: %s", exc)
-        answer_text = f"Retrieved {len(evidence_rows)} records from DBLP database, but the answer could not be written. Please try again."
-
-    status: Literal["answered", "not_found", "insufficient_evidence"] = (
-        "answered" if action == "direct" or (evidence_rows and not ("error" in evidence_rows[0])) else "not_found"
-    )
+        payload = _synthesis_payload(evidence)
+        try:
+            reply = _write_answer(evidence, payload, online_tokens=250)
+            answer = _answer_intro(evidence) + (reply.choices[0].message.content or "No response could be generated.")
+        except Exception as exc:
+            logger.error("Synthesis failed: %s", exc)
+            answer = f"Retrieved {len(evidence.rows)} records from DBLP database, but the answer could not be written. Please try again."
 
     return AssistantQueryResponse(
         status=status,
-        answer=answer_text,
+        answer=answer,
         request_id=req_id,
-        sources=sources,
-        calculations=calculations,
-        is_all_papers=is_all,
-        export_query=export_query,
+        sources=evidence.sources,
+        calculations=evidence.calculations,
+        is_all_papers=evidence.is_all,
+        export_query=evidence.export_query,
     )
 
 
-def stream_agentic_rag(query: str, request_id: str | None = None):
-    """Yield SSE formatted events as the model synthesizes the response in real-time."""
+def _sse(event_type: str, **data: Any) -> str:
+    return f"data: {json.dumps({'type': event_type, **data})}\n\n"
+
+
+def stream_agentic_rag(query: str, request_id: str | None = None) -> Iterator[str]:
+    """Answer a question as server-sent events: progress, then the sources, then the text as it is written."""
     req_id = request_id or str(uuid4())
 
     if not is_agentic_rag_ready():
-        yield f"data: {json.dumps({'type': 'error', 'message': 'Neither online LLM nor local Ollama is available.'})}\n\n"
+        yield _sse("error", message="Neither online LLM nor local Ollama is available.")
         return
 
-    year_filter, _ = parse_year_filter(query)
-    is_all, clean_topic, export_query = _all_papers_plan(query, year_filter)
+    evidence = _Evidence(query)
+    for message in _gather_evidence(evidence):
+        yield _sse("status", message=message)
 
-    if is_all:
-        yield f"data: {json.dumps({'type': 'status', 'message': f'Retrieving all matching papers for "{clean_topic}" from DBLP database...'})}\n\n"
-        all_papers = _fetch_all_topic_papers(clean_topic, limit=150, year_filter=year_filter)
-        # Instant cache lookup (no blocking network calls during chat)
-        for item in all_papers:
-            cached = get_cached_abstract(db_key=item.get("db_key"), publication_id=item.get("publication_id"))
-            if cached:
-                item["abstract"] = cached[:900] + "..." if len(cached) > 900 else cached
-
-        evidence_rows = all_papers
-        sources = [
-            AssistantSource(
-                kind="paper",
-                id=item["publication_id"],
-                title=item["title"],
-                href=f"/papers/{item['publication_id']}",
-                detail=(
-                    f"Year: {item.get('year') or 'N/A'}; Venue: {item.get('venue_name') or 'N/A'}"
-                    + ("; Abstract grounded" if "abstract" in item else "")
-                ),
-                abstract=item.get("abstract"),
-            )
-            for item in all_papers
-        ]
-        calculations = [
-            AssistantCalculation(
-                description=f"All Papers Search for '{clean_topic}'",
-                filters={"topic_or_term": clean_topic, "mode": "all_papers", "year_filter": year_filter},
-                database_version="dblp.duckdb:v2",
-                result={"total_matched": len(all_papers), "display_limit": 150},
-            )
-        ]
-        action = "all_papers"
-    else:
-        concept_match = re.match(r"^(?:what is|what are|explain|describe|how does)\s+(.+?)(?:\s+work|\s+function|\?)?$", query.strip(), re.I)
-        if concept_match:
-            plan = {"action": "title_search", "search_query": concept_match.group(1).strip("?\"' .")}
-        else:
-            yield f"data: {json.dumps({'type': 'status', 'message': 'Analyzing question...'})}\n\n"
-            try:
-                plan_resp = call_rag_llm(
-                    messages=[
-                        {"role": "system", "content": ROUTER_SYSTEM_PROMPT},
-                        {"role": "user", "content": query},
-                    ],
-                    temperature=0.0,
-                    max_tokens=320,
-                )
-                plan_text = plan_resp.choices[0].message.content or ""
-                plan = _extract_json(plan_text)
-                if not plan:
-                    sql_match = re.search(r"(?:SELECT|WITH)\s+.+?;?", plan_text, re.IGNORECASE | re.DOTALL)
-                    if sql_match:
-                        plan = {"action": "sql", "sql": sql_match.group(0).strip()}
-                    else:
-                        plan = {"action": "title_search", "search_query": query}
-            except Exception as exc:
-                logger.error("Planning failed: %s", exc)
-                plan = {"action": "title_search", "search_query": query}
-
-        action = plan.get("action", "title_search")
-        evidence_rows = []
-        calculations = []
-        sources = []
-
-        yield f"data: {json.dumps({'type': 'status', 'message': 'Running database search...'})}\n\n"
-
-        # Step 2: Execution
-        if action == "sql" and plan.get("sql"):
-            sql_query = plan["sql"].strip()
-            rows, err = execute_safe_sql(sql_query)
-
-            # Self-correction attempt if SQL failed
-            if err:
-                logger.warning("Initial SQL failed (%s), attempting self-correction...", err)
-                try:
-                    fix_resp = call_rag_llm(
-                        messages=[
-                            {"role": "system", "content": f"{DB_SCHEMA_PROMPT}\nYou fix failed DuckDB SQL. Return pure SQL only."},
-                            {"role": "user", "content": f"The query '{sql_query}' produced error: {err}. Please fix it for question: '{query}'."},
-                        ],
-                        temperature=0.0,
-                        max_tokens=260,
-                    )
-                    fixed_sql = re.sub(r"```(?:sql)?|```", "", fix_resp.choices[0].message.content or "").strip()
-                    rows, err = execute_safe_sql(fixed_sql)
-                    if not err:
-                        sql_query = fixed_sql
-                except Exception:
-                    pass
-
-            calculations.append(
-                AssistantCalculation(
-                    description="DuckDB SQL Execution",
-                    filters={"sql": sql_query},
-                    database_version="dblp.duckdb:v2",
-                    result={"row_count": len(rows), "error": err, "sample": rows[:5] if rows else []},
-                )
-            )
-            if not err and rows:
-                evidence_rows = rows
-                sources = _extract_sources(rows)
-            elif err:
-                evidence_rows = [{"error": err}]
-
-        elif action == "title_search":
-            search_query = strip_year_filter(plan.get("search_query") or query)
-            try:
-                evidence_rows = _title_candidates(search_query, year_filter)
-
-                # Instant cache lookup only (no blocking HTTP requests during chat)
-                abstracts_grounded = 0
-                for item in evidence_rows[:3]:
-                    abs_text = get_cached_abstract(
-                        db_key=item.get("db_key", ""),
-                        publication_id=item.get("publication_id")
-                    )
-                    if abs_text:
-                        item["abstract"] = abs_text[:900] + "..." if len(abs_text) > 900 else abs_text
-                        abstracts_grounded += 1
-
-                calculations.append(
-                    AssistantCalculation(
-                        description="Hybrid semantic and keyword title search with DuckDB publication-year filtering",
-                        filters={"search_query": search_query, "year_filter": year_filter},
-                        database_version="dblp-title-v2",
-                        result={"candidates_matched": len(evidence_rows), "abstracts_grounded": abstracts_grounded},
-                    )
-                )
-                sources = [
-                    AssistantSource(
-                        kind="paper",
-                        id=item["publication_id"],
-                        title=item["title"],
-                        href=f"/papers/{item['publication_id']}",
-                        detail=(
-                            f"Year: {item.get('year') or 'N/A'}; Abstract grounded"
-                            if "abstract" in item
-                            else f"Year: {item.get('year') or 'N/A'}"
-                        ),
-                        abstract=item.get("abstract"),
-                    )
-                    for item in evidence_rows
-                ]
-            except TitleIndexUnavailable as exc:
-                evidence_rows = [{"error": f"Title search index temporarily unavailable: {exc}"}]
-
-    status: Literal["answered", "not_found", "insufficient_evidence"] = (
-        "answered" if action == "direct" or (evidence_rows and not ("error" in evidence_rows[0])) else "not_found"
+    # Sent before the answer so the page can show the sources immediately.
+    yield _sse(
+        "init",
+        request_id=req_id,
+        status=evidence.status,
+        sources=[s.model_dump() for s in evidence.sources],
+        calculations=[c.model_dump() for c in evidence.calculations],
+        is_all_papers=evidence.is_all,
+        export_query=evidence.export_query,
     )
 
-    # Yield initial metadata event (so UI immediately displays sources & query badges)
-    init_data = {
-        "type": "init",
-        "request_id": req_id,
-        "status": status,
-        "sources": [s.model_dump() for s in sources],
-        "calculations": [c.model_dump() for c in calculations],
-        "is_all_papers": is_all,
-        "export_query": export_query,
-    }
-    yield f"data: {json.dumps(init_data)}\n\n"
+    fixed_text = evidence.empty_year_message or _answer_intro(evidence)
+    if fixed_text:
+        yield _sse("token", token=fixed_text)
 
-    if year_filter and not evidence_rows:
-        description = year_filter.get('description', 'the requested year range')
-        empty_message = f"No matching DBLP records were found for {clean_topic or query} {description}."
-        yield f"data: {json.dumps({'type': 'token', 'token': empty_message})}\n\n"
-        yield f"data: {json.dumps({'type': 'done'})}\n\n"
-        return
+    if not evidence.empty_year_message:
+        payload = _synthesis_payload(evidence)
+        try:
+            for chunk in _write_answer(evidence, payload, online_tokens=300, stream=True):
+                content = chunk.choices[0].delta.content or ""
+                if content:
+                    yield _sse("token", token=content)
+        except Exception as exc:
+            logger.error("Streaming synthesis error: %s", exc)
+            yield _sse("token", token=" The answer stopped early. Please try again.")
 
-    # Step 3: Stream synthesis tokens
-    if is_all:
-        intro_text = (
-            f"Retrieved **{len(evidence_rows)}** publications matching **{clean_topic}** from DBLP.\n\n"
-            "All matching papers are displayed below with publication years, venues, and bibliographic links. "
-            "You can also download the complete catalog with scientific abstracts as an Excel (.xlsx) file.\n\n"
-            "**Research Overview:**\n"
-        )
-        yield f"data: {json.dumps({'type': 'token', 'token': intro_text})}\n\n"
-
-        synthesis_payload = {
-            "topic": clean_topic,
-            "sample_titles": [r.get("title") for r in evidence_rows[:5]],
-            "instruction": "Write a concise 2-sentence summary of the research focus based on these titles. Do not list papers individually."
-        }
-        stream_tokens = 45
-    else:
-        has_abstracts = any("abstract" in r for r in evidence_rows[:3])
-        if has_abstracts:
-            context_docs = []
-            for i, r in enumerate(evidence_rows[:3], 1):
-                if "abstract" in r:
-                    context_docs.append(f"Document {i} ({r.get('title', 'Paper')}): {r['abstract']}")
-                else:
-                    context_docs.append(f"Document {i}: {r.get('title', '')} ({r.get('year', '')})")
-            synthesis_payload = {
-                "user_question": query,
-                "retrieved_abstract_documents": context_docs,
-                "bibliographic_metadata": evidence_rows[:6],
-                "search_note": SEARCH_NOTE,
-            }
-        else:
-            synthesis_payload = _evidence_payload(query, evidence_rows, calculations)
-        stream_tokens = 300 if GROQ_API_KEY else 110
-
-    try:
-        stream = call_rag_llm(
-            messages=[
-                {"role": "system", "content": SYNTHESIS_SYSTEM_PROMPT},
-                {"role": "user", "content": json.dumps(synthesis_payload, ensure_ascii=False)},
-            ],
-            temperature=0.2,
-            max_tokens=stream_tokens,
-            stream=True,
-        )
-        for chunk in stream:
-            content = chunk.choices[0].delta.content or ""
-            if content:
-                yield f"data: {json.dumps({'type': 'token', 'token': content})}\n\n"
-    except Exception as exc:
-        logger.error("Streaming synthesis error: %s", exc)
-        yield f"data: {json.dumps({'type': 'token', 'token': ' The answer stopped early. Please try again.'})}\n\n"
-
-    yield f"data: {json.dumps({'type': 'done'})}\n\n"
+    yield _sse("done")
