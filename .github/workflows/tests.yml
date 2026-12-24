@@ -1,0 +1,78 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.11', '3.12']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m unittest backend.tests.test_api backend.tests.test_assistant_safety backend.tests.test_build_scripts backend.tests.test_candidate_extension backend.tests.test_title_repair
+
+  dashboard:
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20.19', '24']
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+        working-directory: dashboard
+      - run: npm run build
+        working-directory: dashboard
+
+  # The commands from the README on a clean machine, up to a page that shows data.
+  readme-steps:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: pip install -r requirements.txt
+      - run: python scripts/build_sample.py
+      - name: The API answers from the sample
+        run: |
+          uvicorn backend.app.main:app --port 8000 &
+          curl --silent --show-error --fail --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/api/overview | tee overview.json
+          grep -q '"total_publications":9474' overview.json
+          curl --silent --show-error --fail -H 'content-type: application/json' -d '{"query":"How many papers did Michael Stonebraker publish?"}' http://127.0.0.1:8000/api/assistant/query | grep 'has 67 distinct'
+      - name: The dashboard starts
+        working-directory: dashboard
+        run: |
+          npm install
+          npm run dev &
+          curl --silent --show-error --fail --retry 30 --retry-delay 1 --retry-all-errors http://localhost:5173 | grep 'DBLP Explorer'

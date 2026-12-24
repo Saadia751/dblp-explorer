@@ -1,0 +1,14 @@
+name: Feature request
+description: Something you would like to look up or do
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to find out or do?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could the project help?
+      description: DBLP has no citations, affiliations or abstracts, so ideas that need them are out of reach.
