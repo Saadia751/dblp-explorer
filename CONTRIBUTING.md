@@ -48,12 +48,13 @@ python -m unittest backend.tests.test_trusted_boundary backend.tests.test_strate
 
 Set `GROQ_API_KEY` to an empty value first if you do not want tests to use your model quota.
 
-GitHub runs these tests, the dashboard build and the README steps on every pull request. It cannot run the two that need the full database.
+GitHub runs these tests, the dashboard tests and build and the README steps on every pull request. It cannot run the two that need the full database.
 
 Dashboard, from `dashboard/`:
 
 ```bash
+npm test
 npm run build
 ```
 
-This also checks the types. There are no automated dashboard tests, so open the pages you changed, at desktop and phone width.
+The build also checks the types. For visual changes, open the pages you changed, at desktop and phone width.
